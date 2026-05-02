@@ -38,3 +38,25 @@ def set_progress(key, value):
 def reset_progress():
     if os.path.exists(PROGRESS_FILE):
         os.remove(PROGRESS_FILE)
+
+# ---------------------------
+# --- NEW VAULT FUNCTIONS ---
+# ---------------------------
+
+def init_vault():
+    """Initializes the vault with a start date if it doesn't exist."""
+    data = load_data()
+    if "vault" not in data:
+        data["vault"] = {
+            "start_date": datetime.now().strftime("%Y-%m-%d"),
+            "opened_days": [] # List of integers representing days she successfully opened
+        }
+        save_data(data)
+    return data["vault"]
+
+def open_vault_day(day_number):
+    """Marks a specific day as opened."""
+    data = load_data()
+    if "vault" in data and day_number not in data["vault"]["opened_days"]:
+        data["vault"]["opened_days"].append(day_number)
+        save_data(data)

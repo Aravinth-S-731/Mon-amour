@@ -70,6 +70,50 @@ body.loaded #preloader {
     display: none;
 }
 
+.navigation-actions {
+    /* Position them in the top right corner out of the way */
+    position: absolute; 
+    top: 20px;
+    right: 30px; 
+    display: flex;
+    gap: 10px; /* Reduced gap */
+    z-index: 100; /* Ensures they stay clickable over the background */
+}
+
+.btn-nav {
+    /* Made much smaller and sleeker */
+    padding: 6px 14px; 
+    border-radius: 8px; 
+    text-decoration: none;
+    font-weight: bold;
+    font-size: 0.8rem; /* Scaled down the text */
+    transition: all 0.2s ease-in-out;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+
+.btn-dashboard {
+    background: var(--deep-purple, #4a0e4e); 
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    box-shadow: 0 2px 8px rgba(74, 14, 78, 0.2); /* Softer shadow */
+}
+
+.btn-dashboard:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(74, 14, 78, 0.4);
+}
+
+.btn-logout {
+    background: rgba(255, 255, 255, 0.15);
+    color: var(--deep-purple, #4a0e4e);
+    border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.4));
+}
+
+.btn-logout:hover {
+    background: rgba(255, 255, 255, 0.3);
+}
+
 .gallery-header {
     text-align: center;
     margin-bottom: 2rem;

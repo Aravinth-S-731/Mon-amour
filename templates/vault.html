@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>The Vault 🔒</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><text y='90' font-size='90'>💌</text></svg>">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/vault.css') }}">
+</head>
+<body>
+
+    <a href="{{ url_for('dashboard') }}" class="back-btn">← Our Space</a>
+
+    <!-- Hidden data to pass to JavaScript for the countdown -->
+    <div id="vault-data" 
+         data-is-countdown="{{ 'true' if is_countdown else 'false' }}" 
+         data-target="{{ target_date if is_countdown else '' }}">
+    </div>
+
+    {% if is_countdown %}
+        <!-- ============================== -->
+        <!-- VIEW 1: THE COUNTDOWN CLOCK    -->
+        <!-- ============================== -->
+        <header class="vault-header countdown-header">
+            <h1>The Vault is Sealed 🔒</h1>
+            <p>Something special is waiting for you...</p>
+        </header>
+
+        <div class="countdown-container">
+            <!-- Days Calendar Block -->
+            <div class="calendar-box">
+                <div class="calendar-rings"><div class="ring"></div><div class="ring"></div></div>
+                <div class="calendar-page" id="page-days">
+                    <span id="cd-days">00</span>
+                    <span class="time-label">Days</span>
+                </div>
+            </div>
+            
+            <!-- Hours Calendar Block -->
+            <div class="calendar-box">
+                <div class="calendar-rings"><div class="ring"></div><div class="ring"></div></div>
+                <div class="calendar-page" id="page-hours">
+                    <span id="cd-hours">00</span>
+                    <span class="time-label">Hours</span>
+                </div>
+            </div>
+
+            <!-- Minutes Calendar Block -->
+            <div class="calendar-box">
+                <div class="calendar-rings"><div class="ring"></div><div class="ring"></div></div>
+                <div class="calendar-page" id="page-mins">
+                    <span id="cd-mins">00</span>
+                    <span class="time-label">Mins</span>
+                </div>
+            </div>
+
+            <!-- Seconds Calendar Block -->
+            <div class="calendar-box">
+                <div class="calendar-rings"><div class="ring"></div><div class="ring"></div></div>
+                <div class="calendar-page" id="page-secs">
+                    <span id="cd-secs">00</span>
+                    <span class="time-label">Secs</span>
+                </div>
+            </div>
+        </div>
+        <p class="target-date-text">Unlocks on December 7th, 2026</p>
+
+    {% else %}
+        <!-- ============================== -->
+        <!-- VIEW 2: THE 365 DAY GRID       -->
+        <!-- ============================== -->
+        <header class="vault-header">
+            <h1>365 Days of Us 💜</h1>
+            <p>One note a day. Don't fall behind...</p>
+        </header>
+
+        <div class="vault-grid">
+            {% for i in range(1, 366) %}
+                {% set status = "future" %}
+                {% if i in opened_days %}
+                    {% set status = "opened" %}
+                {% elif i == current_day %}
+                    {% set status = "today" %}
+                {% elif i < current_day %}
+                    {% set status = "missed" %}
+                {% endif %}
+
+                <div class="day-card {{ status }}" data-day="{{ i }}">
+                    <span class="day-number">{{ i }}</span>
+                    <span class="icon">
+                        {% if status == 'opened' %} 📖
+                        {% elif status == 'today' %} 💌
+                        {% elif status == 'missed' %} ⚠️
+                        {% else %} 🔒 {% endif %}
+                    </span>
+                </div>
+            {% endfor %}
+        </div>
+    {% endif %}
+
+    <!-- ============================== -->
+    <!-- POPUPS (For Notes & Penalties) -->
+    <!-- ============================== -->
+    <div id="note-popup" class="popup-overlay hidden">
+        <div class="popup-box">
+            <h2 id="note-title">Day X</h2>
+            <p id="note-content" class="note-text"></p>
+            <button class="close-btn" onclick="closePopups()">Close</button>
+        </div>
+    </div>
+
+    <div id="penalty-popup" class="popup-overlay hidden">
+        <div class="popup-box penalty-box">
+            <h2>Uh oh... 🚨</h2>
+            <p>You missed a day! To unlock this note, you must pay the price:</p>
+            <div id="penalty-text" class="penalty-text"></div>
+            <p class="promise-text">Do you accept the terms?</p>
+            <div class="penalty-buttons">
+                <button id="accept-penalty-btn" class="accept-btn">I Accept 😔❤️</button>
+                <button class="close-btn" onclick="closePopups()">Nevermind</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/vault.js') }}"></script>
+</body>
+</html>

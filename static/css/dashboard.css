@@ -1,0 +1,135 @@
+@import url('https://fonts.googleapis.com/css2?family=Lily+Script+One&family=Quicksand:wght@400;600&display=swap');
+
+body {
+    margin: 0;
+    padding: 2rem;
+    font-family: 'Quicksand', sans-serif;
+    background-color: #fce8f1;
+    background-image: url('../images/lilac-background.png');
+    background-size: cover;
+    background-position: center;
+    background-attachment: fixed;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    color: #4a2b6d;
+}
+
+.dashboard-header {
+    text-align: center;
+    margin-bottom: 3rem;
+    margin-top: 2rem;
+    animation: fadeInDown 1s ease;
+}
+
+.dashboard-header h1 {
+    font-family: 'Lily Script One', cursive;
+    font-size: 2.5rem;
+    color: #8e3b82;
+    margin-bottom: 0.5rem;
+}
+
+.dashboard-header p {
+    font-size: 1.1rem;
+    color: #6c2a5f;
+    font-style: italic;
+}
+
+/* 📱 The Grid Layout */
+.grid-container {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 2rem;
+    width: 100%;
+    max-width: 1000px;
+    padding: 1rem;
+}
+
+/* 🎴 The Cards */
+.card {
+    background: rgba(255, 255, 255, 0.85);
+    backdrop-filter: blur(10px);
+    border-radius: 20px;
+    padding: 2rem;
+    text-align: center;
+    text-decoration: none;
+    color: inherit;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.08);
+    transition: all 0.3s ease;
+    border: 2px solid transparent;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.card:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 12px 25px rgba(142, 59, 130, 0.2);
+    border-color: #dda8d1;
+}
+
+.card-icon {
+    font-size: 3rem;
+    margin-bottom: 1rem;
+}
+
+.card h2 {
+    margin: 0 0 0.5rem 0;
+    font-family: 'Lily Script One', cursive;
+    font-size: 1.5rem;
+    color: #8e3b82;
+}
+
+.card p {
+    margin: 0;
+    font-size: 0.95rem;
+    line-height: 1.5;
+    color: #555;
+}
+
+/* 🔒 Locked/Teaser Card */
+.card.locked {
+    background: rgba(230, 230, 230, 0.6);
+    cursor: not-allowed;
+}
+
+.card.locked:hover {
+    transform: none;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.08);
+    border-color: transparent;
+}
+
+.card.locked h2, .card.locked p {
+    opacity: 0.6;
+}
+
+/* Visit Later Button */
+.visit-later-btn {
+    position: fixed;
+    top: 1rem;
+    right: 1rem;
+    background: rgba(255, 255, 255, 0.5);
+    color: #333;
+    padding: 8px 12px;
+    border-radius: 12px;
+    text-decoration: none;
+    font-size: 0.9rem;
+    backdrop-filter: blur(5px);
+    transition: 0.3s;
+}
+
+.visit-later-btn:hover {
+    background: rgba(255, 255, 255, 0.8);
+}
+
+@keyframes fadeInDown {
+    from { opacity: 0; transform: translateY(-20px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 600px) {
+    .dashboard-header h1 {
+        font-size: 2rem;
+    }
+}

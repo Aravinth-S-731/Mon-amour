@@ -8,7 +8,17 @@
 </head>
 <body>
     <!-- Visit Later Button -->
-    <a href="{{ url_for('logout') }}" class="visit-later-btn">🔒 Visit Later</a>
+    <div class="navigation-actions">
+        <!-- Returns to the Hub -->
+        <a href="{{ url_for('dashboard') }}" class="btn-nav btn-dashboard">
+            ← Back to Hub
+        </a>
+        
+        <!-- Your existing logout/visit later logic -->
+        <a href="/logout" class="btn-nav btn-logout">
+            Visit Later 👋
+        </a>
+    </div>
 
     <!-- Video Container -->
     <div class="video-container">

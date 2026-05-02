@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Our Space 💜</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><text y='90' font-size='90'>🏡</text></svg>">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
+</head>
+<body>
+    
+    <a href="{{ url_for('logout') }}" class="visit-later-btn">🔒 Lock</a>
+
+    <div class="dashboard-header">
+        <h1>Welcome Home, Kannamma ✨</h1>
+        <p>Our little corner of the internet.</p>
+    </div>
+
+    <div class="grid-container">
+        <a href="{{ url_for('ask_continue') }}" class="card">
+            <div class="card-icon">📖</div>
+            <h2>The Proposal</h2>
+            <p>Relive the day I asked you.</p>
+        </a>
+
+        <a href="{{ url_for('vault') }}" class="card">
+            <div class="card-icon">💌</div>
+            <h2>The Vault</h2>
+            <p>365 days of us. Open today's note.</p>
+        </a>
+
+        <div class="card locked">
+            <div class="card-icon">🔒</div>
+            <h2>Coming Soon...</h2>
+            <p>I'm building something new for you.</p>
+        </div>
+    </div>
+
+</body>
+</html>

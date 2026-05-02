@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Creator Dashboard | Mon-amour</title>
+    <style>
+        :root {
+            --lilac: #d8b4e2;
+            --deep-purple: #4a0e4e;
+            --glass-bg: rgba(255, 255, 255, 0.25);
+            --glass-border: rgba(255, 255, 255, 0.4);
+        }
+        body {
+            background: linear-gradient(135deg, #f3e5f5, #e1bee7);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: var(--deep-purple);
+            padding: 2rem;
+            min-height: 100vh;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+        }
+        .glass-panel {
+            background: var(--glass-bg);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid var(--glass-border);
+            border-radius: 16px;
+            padding: 2rem;
+            margin-bottom: 2rem;
+            box-shadow: 0 8px 32px rgba(74, 14, 78, 0.1);
+        }
+        h1, h2 { margin-top: 0; }
+        button {
+            background: var(--deep-purple);
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: opacity 0.2s;
+            margin-right: 10px;
+        }
+        button:hover { opacity: 0.8; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        button.danger { background: #d32f2f; }
+        
+        textarea {
+            width: 100%;
+            height: 100px;
+            border-radius: 8px;
+            border: 1px solid var(--glass-border);
+            padding: 10px;
+            margin-bottom: 10px;
+            background: rgba(255, 255, 255, 0.5);
+            color: var(--deep-purple);
+            font-family: inherit;
+            resize: vertical; /* Forces vertical-only resizing */
+            box-sizing: border-box;
+        }
+
+        /* Vault Notes Specific Styles */
+        .search-bar {
+            width: 100%;
+            padding: 12px;
+            border-radius: 8px;
+            border: 1px solid var(--glass-border);
+            background: rgba(255, 255, 255, 0.7);
+            color: var(--deep-purple);
+            margin-bottom: 15px;
+            font-size: 1rem;
+            box-sizing: border-box;
+        }
+        .notes-list {
+            /* Max height to keep the panel manageable */
+            max-height: 550px; 
+            overflow-y: auto;
+            border-radius: 8px;
+            padding-right: 10px;
+            margin-bottom: 15px;
+        }
+        /* Custom Scrollbar for the notes list */
+        .notes-list::-webkit-scrollbar {
+            width: 8px;
+        }
+        .notes-list::-webkit-scrollbar-thumb {
+            background: var(--glass-border);
+            border-radius: 4px;
+        }
+        .note-card {
+            background: rgba(255, 255, 255, 0.3);
+            border: 1px solid var(--glass-border);
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 10px;
+        }
+        .note-card h3 {
+            margin: 0 0 10px 0;
+            font-size: 1.1rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .status-badge {
+            font-size: 0.8rem;
+            padding: 3px 8px;
+            border-radius: 12px;
+            background: rgba(255, 255, 255, 0.5);
+        }
+        .status-badge.opened {
+            background: #4caf50;
+            color: white;
+        }
+        .pagination-controls {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+            background: rgba(255, 255, 255, 0.2);
+            padding: 10px;
+            border-radius: 8px;
+        }
+        .save-btn {
+            width: 100%; 
+            background: #4caf50; 
+            font-size: 1.1rem; 
+            padding: 12px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="glass-panel">
+        <h1>Welcome, Arvi 💜</h1>
+        <p>This is your master control room. Changes made here happen instantly.</p>
+    </div>
+
+    <!-- VAULT NOTES MANAGER -->
+    <div class="glass-panel">
+        <h2>📖 Vault Notes Editor (365 Days)</h2>
+        <p>Search, review, and edit any day's note. Make sure to click "Save All Notes" when you're done.</p>
+        
+        <input type="text" id="noteSearch" class="search-bar" placeholder="Search by day (e.g., '26') or keyword (e.g., 'nga', 'train')..." oninput="handleSearch()">
+        
+        <div class="notes-list" id="notesContainer">
+            <!-- Notes will be injected here via JavaScript -->
+        </div>
+
+        <!-- Pagination Controls -->
+        <div id="paginationControls" class="pagination-controls">
+            <button id="prevBtn" onclick="changePage(-1)">Previous</button>
+            <span id="pageIndicator" style="font-weight: bold;">Page 1</span>
+            <button id="nextBtn" onclick="changePage(1)">Next</button>
+        </div>
+
+        <button class="save-btn" onclick="saveVaultNotes()">💾 Save All Notes</button>
+    </div>
+
+    <!-- PENALTIES MANAGER -->
+    <div class="glass-panel">
+        <h2>📝 Edit Penalties</h2>
+        <textarea id="penalties-input">{{ penalties | tojson(indent=2) }}</textarea>
+        <button onclick="savePenalties()">Save Penalties</button>
+    </div>
+
+    <!-- DANGER ZONE -->
+    <div class="glass-panel">
+        <h2>⚠️ Danger Zone (Resets)</h2>
+        <!-- Safely handling dictionaries or strings for last_page -->
+        <p>Current Page: <strong>{{ progress.get('last_page', {}).get('value', 'None') if progress.get('last_page') is mapping else progress.get('last_page', 'None') }}</strong></p>
+        <p>Vault Days Opened: <strong>{{ progress.get('vault', {}).get('opened_days', []) | length }} / 365</strong></p>
+        
+        <button onclick="triggerReset('vault')">Reset Vault Progress</button>
+        <button class="danger" onclick="triggerReset('master')">Master Reset (Wipe Everything)</button>
+    </div>
+
+</div>
+
+<script>
+    const token = "{{ token }}";
+    
+    // --- VAULT NOTES LOGIC ---
+    let vaultNotes = {{ vault_notes | default('{}') | tojson | safe }};
+    const openedDays = {{ progress.get('vault', {}).get('opened_days', []) | tojson | safe }};
+    
+    // Pagination settings
+    const NOTES_PER_PAGE = 30;
+    let currentPage = 1;
+    let isSearching = false; // Flag to know if we are currently filtering
+
+    function renderNotes(filteredDays = null) {
+        const container = document.getElementById('notesContainer');
+        container.innerHTML = ''; // Clear current view
+        
+        const controls = document.getElementById('paginationControls');
+        
+        let daysToRender = [];
+
+        if (isSearching && filteredDays !== null) {
+            // If searching, render exactly what the search found (ignore pagination)
+            daysToRender = filteredDays;
+            controls.style.display = 'none'; // Hide pagination while searching
+        } else {
+            // If NOT searching, calculate pagination
+            controls.style.display = 'flex';
+            const totalPages = Math.ceil(365 / NOTES_PER_PAGE);
+            document.getElementById('pageIndicator').innerText = `Page ${currentPage} of ${totalPages}`;
+            
+            // Disable buttons if at edges
+            document.getElementById('prevBtn').disabled = currentPage === 1;
+            document.getElementById('nextBtn').disabled = currentPage === totalPages;
+
+            const startDay = (currentPage - 1) * NOTES_PER_PAGE + 1;
+            const endDay = Math.min(startDay + NOTES_PER_PAGE - 1, 365);
+            
+            for (let i = startDay; i <= endDay; i++) {
+                daysToRender.push(i);
+            }
+        }
+
+        // Render the calculated days
+        daysToRender.forEach(day => {
+            const noteText = vaultNotes[day] || "";
+            const isOpened = openedDays.includes(day);
+            const badgeHtml = isOpened 
+                ? `<span class="status-badge opened">✓ Opened</span>` 
+                : `<span class="status-badge">Locked</span>`;
+
+            const card = document.createElement('div');
+            card.className = 'note-card';
+            card.innerHTML = `
+                <h3>Day ${day} ${badgeHtml}</h3>
+                <textarea oninput="updateLocalNote(${day}, this.value)">${noteText}</textarea>
+            `;
+            container.appendChild(card);
+        });
+    }
+
+    // Handles the Global Search
+    function handleSearch() {
+        const searchTerm = document.getElementById('noteSearch').value.toLowerCase().trim();
+        
+        if (searchTerm === "") {
+            isSearching = false;
+            renderNotes(); // Go back to normal pagination view
+            return;
+        }
+
+        isSearching = true;
+        let foundDays = [];
+
+        // Search the entire 365 days
+        for (let day = 1; day <= 365; day++) {
+            const noteText = (vaultNotes[day] || "").toLowerCase();
+            if (day.toString() === searchTerm || noteText.includes(searchTerm)) {
+                foundDays.push(day);
+            }
+        }
+        
+        renderNotes(foundDays);
+    }
+
+    // Handles next/prev buttons
+    function changePage(direction) {
+        const totalPages = Math.ceil(365 / NOTES_PER_PAGE);
+        currentPage += direction;
+        
+        // Safety check boundaries
+        if (currentPage < 1) currentPage = 1;
+        if (currentPage > totalPages) currentPage = totalPages;
+
+        // Scroll back to the top of the notes list when changing pages
+        document.getElementById('notesContainer').scrollTop = 0; 
+        renderNotes();
+    }
+
+    // Update the JS object as you type
+    function updateLocalNote(day, newValue) {
+        vaultNotes[day] = newValue;
+    }
+
+    // Send payload to backend
+    function saveVaultNotes() {
+        apiCall("update", { type: "vault_notes", data: vaultNotes });
+    }
+
+    // Initialize the notes list on page load
+    document.addEventListener("DOMContentLoaded", () => {
+        renderNotes();
+    });
+
+    // --- EXISTING API LOGIC ---
+    async function apiCall(endpoint, payload) {
+        try {
+            const response = await fetch(`/admin/${token}/api/${endpoint}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const result = await response.json();
+            if (result.status === "success") {
+                alert("Success!");
+                location.reload(); // Refresh to see confirmed changes
+            } else {
+                alert("Something went wrong.");
+            }
+        } catch (error) {
+            alert("Connection error.");
+        }
+    }
+
+    function triggerReset(type) {
+        const msg = type === 'master' ? "WIPE ALL PROGRESS for Shanthi?" : "Reset the Vault back to Day 0?";
+        if (confirm(`Are you sure you want to ${msg}`)) {
+            apiCall("reset", { type: type });
+        }
+    }
+
+    function savePenalties() {
+        try {
+            const data = JSON.parse(document.getElementById('penalties-input').value);
+            if (!Array.isArray(data)) throw new Error("Must be a JSON array.");
+            apiCall("update", { type: "penalties", data: data });
+        } catch (e) {
+            alert("Invalid JSON format! Make sure it looks like [\"Penalty 1\", \"Penalty 2\"]");
+        }
+    }
+</script>
+
+</body>
+</html>

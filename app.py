@@ -1,27 +1,48 @@
 from flask import Flask, render_template, request, redirect, url_for, session, flash
 from datetime import timedelta
-from utils import send_notification_email  # ← Import the email sender function
-from progress_manager import get_progress, set_progress, reset_progress # ← Import the file handling function
+from utils import send_notification_email
+from progress_manager import get_progress, set_progress, reset_progress, init_vault, open_vault_day
 from werkzeug.utils import secure_filename
-import re, os
+from datetime import datetime
+import re, os, json
 
 app = Flask(__name__)
-# app.secret_key = 'your_secret_key_here'  # Replace with a secure key
 app.secret_key = os.getenv("SECRET_KEY", "dev-secret-please-change")
 JOURNEY_ORDER = ["puzzle", "gallery", "name_guess", "poem", "timeline", "video"]
 
-# ⏳ Set session timeout to 30 minutes
+# ⏳ Set session timeout to 60 minutes
 app.permanent_session_lifetime = timedelta(minutes=60)
 
 UPLOAD_FOLDER = "uploads/selfies"
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 
+# --- FILE PATHS & HELPER FUNCTIONS ---
+NOTES_FILE = os.path.join(os.path.dirname(__file__), "vault_notes.json")
+PENALTIES_FILE = os.path.join(os.path.dirname(__file__), "penalties.json")
+
+def load_json(filepath, default_val):
+    try:
+        # Added encoding='utf-8' here
+        with open(filepath, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default_val
+
+def save_json(filepath, data):
+    # Added encoding='utf-8' and ensure_ascii=False here
+    with open(filepath, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=4, ensure_ascii=False)
+
+# Load the real notes once when the server starts
+VAULT_NOTES = load_json(NOTES_FILE, {})
+
+# --- CORE ROUTES ---
+
 @app.route('/')
 def index():
-    # If already authenticated, redirect to success page
     if session.get('authenticated'):
-        return redirect(url_for('ask_continue'))
+        return redirect(url_for('dashboard'))
     return render_template('index.html', error=None)
 
 @app.route('/verify_code', methods=['POST'])
@@ -32,41 +53,168 @@ def verify_code():
     her_birth_date = "26"
     star_sign = "Sagittarius"
 
-    expected_code = (
-        her_name[:4].capitalize() +  # "Shan"
-        her_birth_date +
-        star_sign[0].upper()
-    )
+    expected_code = (her_name[:4].capitalize() + her_birth_date + star_sign[0].upper())
 
     if entered_code == expected_code:
-        progress = get_progress()
-        send_notification_email(
-                "She cracked the code 🗝️",
-                "She entered the correct code and started the journey."
-            )
-
-        if progress.get("started"):
-            session.permanent = True
-            session["authenticated"] = True
-            return redirect(url_for('ask_continue'))
-        else:
-            set_progress("started", True)
-            session.permanent = True
-            session["authenticated"] = True
-            return redirect(url_for('puzzle'))
-
+        session.permanent = True
+        session["authenticated"] = True
+        send_notification_email("She cracked the code 🗝️", "She entered the correct code and logged in.")
+        return redirect(url_for('dashboard'))
     else:
-        # 📨 Send email for wrong attempt
-        send_notification_email(
-            "Wrong code attempt ❌",
-            f"She entered an incorrect code: '{entered_code}'"
-        )
+        send_notification_email("Wrong code attempt ❌", f"She entered an incorrect code: '{entered_code}'")
         return render_template("index.html", wrong_code=True, error="Incorrect code 🥲")
+
+@app.route('/dashboard')
+def dashboard():
+    if not session.get("authenticated"):
+        return redirect(url_for("index"))
+    return render_template("dashboard.html")
+
+
+# --- THE VAULT LOGIC ---
+
+TARGET_START_DATE = "2026-12-07" # The big day!
+
+@app.route('/vault')
+def vault():
+    if not session.get("authenticated"):
+        return redirect(url_for("index"))
+    
+    set_progress("last_page", "vault")
+    vault_data = get_progress().get("vault", None)
+    
+    if not vault_data:
+        vault_data = init_vault()
+        
+    target_date = datetime.strptime(TARGET_START_DATE, "%Y-%m-%d").date()
+    today = datetime.now().date()
+
+    is_countdown = today < target_date
+
+    if is_countdown:
+        return render_template("vault.html", is_countdown=True, target_date=TARGET_START_DATE, current_day=0, opened_days=[])
+    else:
+        days_passed = (today - target_date).days
+        current_day = days_passed + 1
+        return render_template("vault.html", is_countdown=False, current_day=current_day, opened_days=vault_data.get("opened_days", []))
+
+@app.route('/api/open_note', methods=['POST'])
+def open_note():
+    if not session.get("authenticated"):
+        return {"status": "error", "message": "Unauthorized"}, 401
+        
+    target_date = datetime.strptime(TARGET_START_DATE, "%Y-%m-%d").date()
+    today = datetime.now().date()
+    if today < target_date:
+        return {"status": "locked", "message": "The vault is still sealed! ⏳"}
+        
+    data = request.json
+    day_number = int(data.get("day"))
+    vault_data = get_progress().get("vault")
+    
+    current_day = (today - target_date).days + 1
+    opened_days = vault_data.get("opened_days", [])
+
+    if day_number > current_day:
+        return {"status": "locked", "message": "No peeking! ⏳"}
+    elif day_number < current_day and day_number not in opened_days:
+        import random
+        penalties = load_json(PENALTIES_FILE, ["You owe me a hug."])
+        return {"status": "penalty", "penalty_text": random.choice(penalties)}
+    else:
+        open_vault_day(day_number) 
+        note_content = VAULT_NOTES.get(str(day_number), "I love you. 💜")
+        
+        if day_number == current_day and day_number not in opened_days:
+            send_notification_email("Vault Opened 💌", f"She just opened her note for Day {day_number}!")
+            
+        return {"status": "success", "note": note_content}
+
+@app.route('/api/pay_penalty', methods=['POST'])
+def pay_penalty():
+    if not session.get("authenticated"):
+        return {"status": "error"}, 401
+        
+    data = request.json
+    day_number = int(data.get("day"))
+    penalty_text = data.get("penalty")
+    
+    open_vault_day(day_number)
+    send_notification_email("Penalty Accepted ⚖️", f"She accepted the penalty: '{penalty_text}' to unlock Day {day_number}!")
+    
+    note_content = VAULT_NOTES.get(str(day_number), "I love you. 💜")
+    return {"status": "success", "note": note_content}
+
+# --- ADMIN DASHBOARD ---
+
+@app.route('/admin/<token>')
+def admin_dashboard(token):
+    if token != "262921":  
+        return "Unauthorized 🛑", 403
+    
+    # Load your notes (keeping the variable name matching the HTML template)
+    vault_notes = load_json(NOTES_FILE, {})
+    penalties = load_json(PENALTIES_FILE, ["You owe me a 10-minute head massage."])
+    progress = get_progress()
+    
+    # Pass vault_notes instead of notes
+    return render_template('admin.html', token=token, vault_notes=vault_notes, penalties=penalties, progress=progress)
+
+@app.route('/admin/<token>/api/reset', methods=['POST'])
+def admin_reset_api(token):
+    if token != "262921":
+        return {"status": "error"}, 403
+        
+    reset_type = request.json.get("type")
+    data = get_progress()
+    
+    if reset_type == "master":
+        reset_progress()
+        send_notification_email("Admin Action 🚨", "Master Reset triggered. All data wiped.")
+    elif reset_type == "proposal":
+        if "started" in data: del data["started"]
+        if data.get("last_page", {}).get("value") not in ["vault", "dashboard"]:
+            data["last_page"] = {"value": "dashboard", "timestamp": datetime.now().isoformat()}
+        save_json("user_progress.json", data)
+        send_notification_email("Admin Action 🚨", "Proposal progress reset.")
+    elif reset_type == "vault":
+        if "vault" in data: del data["vault"]
+        save_json("user_progress.json", data)
+        send_notification_email("Admin Action 🚨", "Vault progress reset.")
+        
+    return {"status": "success"}
+
+@app.route('/admin/<token>/api/update', methods=['POST'])
+def admin_update_api(token):
+    if token != "262921":
+        return {"status": "error"}, 403
+        
+    req = request.json
+    update_type = req.get("type")
+    
+    if update_type == "penalties":
+        save_json(PENALTIES_FILE, req.get("data", []))
+    elif update_type == "note":
+        notes = load_json(NOTES_FILE, {})
+        notes[str(req.get("day"))] = req.get("text")
+        save_json(NOTES_FILE, notes)
+    elif update_type == "vault_notes":
+        # ADDED: This catches the "Save All Notes" payload from the new HTML
+        save_json(NOTES_FILE, req.get("data", {}))
+        
+    return {"status": "success"}
+# --- THE ORIGINAL PROPOSAL JOURNEY ---
 
 @app.route('/ask_continue')
 def ask_continue():
     if not session.get("authenticated"):
         return redirect(url_for("index"))
+
+    progress = get_progress()
+    if not progress.get("started"):
+        set_progress("started", True)
+        return redirect(url_for('puzzle'))
+    
     return render_template("continue_or_reset.html")
 
 @app.route('/continue_journey')
@@ -81,26 +229,19 @@ def continue_journey():
     except:
         return redirect(url_for("puzzle"))
 
-
 @app.route('/reset_journey')
 def reset_journey():
     if not session.get("authenticated"):
         return redirect(url_for("index"))
-    reset_progress()
-    set_progress("started", True)
+    
+    # Only reset the proposal part, keep the dashboard as last page
+    data = get_progress()
+    if "started" in data: del data["started"]
     set_progress("last_page", "puzzle")
+    set_progress("started", True)
+    
     send_notification_email("She reset the journey 🧼", "She chose to start over from the beginning.")
     return redirect(url_for('puzzle'))
-
-@app.route('/admin/<token>')
-def admin(token):
-    if token == "262921":  # Change this to something long/random
-        reset_progress()
-        send_notification_email("Admin Reset Triggered 🔐", "You manually reset her journey.")
-        session.clear()
-        return redirect(url_for('index'))
-    return "Unauthorized", 403
-
 
 @app.route('/puzzle')
 def puzzle():
@@ -112,9 +253,9 @@ def puzzle():
 def puzzle_complete():
     if not session.get('authenticated'):
         return redirect(url_for('index'))
-    set_progress("last_page", "gallery")  # ✅ Only set after real completion
+    set_progress("last_page", "gallery")
     send_notification_email("Puzzle Completed 🧩", "She completed the puzzle.")
-    return '', 204  # Return empty response
+    return '', 204
 
 @app.route('/gallery')
 def gallery():
@@ -155,7 +296,7 @@ def name_guess():
             guessed_name = request.form.get("guessed_name", "").strip().lower()
         else:
             parts = []
-            for i in range(1, 9):  # Max 8 letters in Aravinth
+            for i in range(1, 9):
                 char = request.form.get(f"char{i}", "")
                 parts.append(char.lower())
             guessed_name = "".join(parts).strip()
@@ -168,7 +309,6 @@ def name_guess():
             set_progress("last_page", "name_guess")
             session.pop("name_guess_attempts", None)
             return redirect(url_for("poem"))
-
         elif attempts >= 3:
             send_notification_email("Auto-Skipped After 3 Guesses 🔄", f"She tried 3 times. Skipping name guess. \n Attempt {attempts}: '{guessed_name}'")
             set_progress("last_page", "name_guess")
@@ -233,15 +373,14 @@ def is_page_allowed(current_page):
     last_page = progress.get("last_page", {}).get("value", None)
     
     if not last_page:
-        return current_page == "puzzle"  # Only puzzle is allowed at first
+        return current_page == "puzzle" 
 
     try:
         last_index = JOURNEY_ORDER.index(last_page)
         current_index = JOURNEY_ORDER.index(current_page)
         return current_index <= last_index + 1
     except ValueError:
-        return False  # Unknown page
-
+        return False
 
 if __name__ == '__main__':
     app.run(debug=True, host="0.0.0.0")
