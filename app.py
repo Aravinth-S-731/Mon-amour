@@ -80,7 +80,6 @@ def vault():
     if not session.get("authenticated"):
         return redirect(url_for("index"))
     
-    set_progress("last_page", "vault")
     vault_data = get_progress().get("vault", None)
     
     if not vault_data:
