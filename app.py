@@ -1,7 +1,7 @@
 from flask import Flask, render_template, request, redirect, url_for, session, flash
 from datetime import timedelta
 from utils import send_notification_email
-from progress_manager import get_progress, set_progress, reset_progress, init_vault, open_vault_day
+from progress_manager import get_progress, set_progress, reset_progress, init_vault, open_vault_day, record_penalty_usage
 from werkzeug.utils import secure_filename
 from datetime import datetime
 import re, os, json
@@ -73,6 +73,7 @@ def dashboard():
 
 # --- THE VAULT LOGIC ---
 
+# TARGET_START_DATE = "2025-11-30" # Temp test date, Comment below and uncomment the next line for the real date
 TARGET_START_DATE = "2026-12-07" # The big day!
 
 @app.route('/vault')
@@ -107,9 +108,18 @@ def open_note():
     if today < target_date:
         return {"status": "locked", "message": "The vault is still sealed! ⏳"}
         
-    data = request.json
-    day_number = int(data.get("day"))
+    data = request.get_json(silent=True) or {}
+    try:
+        day_number = int(data.get("day"))
+    except (TypeError, ValueError):
+        return {"status": "error", "message": "Invalid day"}, 400
+
+    if day_number < 1 or day_number > 365:
+        return {"status": "error", "message": "Day must be between 1 and 365"}, 400
+
     vault_data = get_progress().get("vault")
+    if not vault_data:
+        vault_data = init_vault()
     
     current_day = (today - target_date).days + 1
     opened_days = vault_data.get("opened_days", [])
@@ -119,7 +129,12 @@ def open_note():
     elif day_number < current_day and day_number not in opened_days:
         import random
         penalties = load_json(PENALTIES_FILE, ["You owe me a hug."])
-        return {"status": "penalty", "penalty_text": random.choice(penalties)}
+        existing_usage = vault_data.get("penalty_usage", {}).get("by_day", {}).get(str(day_number))
+        if existing_usage:
+            penalty_text = existing_usage["penalty"]
+        else:
+            penalty_text = record_penalty_usage(day_number, random.choice(penalties))
+        return {"status": "penalty", "penalty_text": penalty_text}
     else:
         open_vault_day(day_number) 
         note_content = VAULT_NOTES.get(str(day_number), "I love you. 💜")
@@ -134,8 +149,15 @@ def pay_penalty():
     if not session.get("authenticated"):
         return {"status": "error"}, 401
         
-    data = request.json
-    day_number = int(data.get("day"))
+    data = request.get_json(silent=True) or {}
+    try:
+        day_number = int(data.get("day"))
+    except (TypeError, ValueError):
+        return {"status": "error", "message": "Invalid day"}, 400
+
+    if day_number < 1 or day_number > 365:
+        return {"status": "error", "message": "Day must be between 1 and 365"}, 400
+
     penalty_text = data.get("penalty")
     
     open_vault_day(day_number)
@@ -155,9 +177,17 @@ def admin_dashboard(token):
     vault_notes = load_json(NOTES_FILE, {})
     penalties = load_json(PENALTIES_FILE, ["You owe me a 10-minute head massage."])
     progress = get_progress()
+    penalty_usage = progress.get("vault", {}).get("penalty_usage", {"by_day": {}, "by_penalty": {}})
     
     # Pass vault_notes instead of notes
-    return render_template('admin.html', token=token, vault_notes=vault_notes, penalties=penalties, progress=progress)
+    return render_template(
+        'admin.html',
+        token=token,
+        vault_notes=vault_notes,
+        penalties=penalties,
+        progress=progress,
+        penalty_usage=penalty_usage
+    )
 
 @app.route('/admin/<token>/api/reset', methods=['POST'])
 def admin_reset_api(token):

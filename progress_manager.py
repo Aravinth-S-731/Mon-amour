@@ -49,7 +49,17 @@ def init_vault():
     if "vault" not in data:
         data["vault"] = {
             "start_date": datetime.now().strftime("%Y-%m-%d"),
-            "opened_days": [] # List of integers representing days she successfully opened
+            "opened_days": [], # List of integers representing days she successfully opened
+            "penalty_usage": {
+                "by_day": {},
+                "by_penalty": {}
+            }
+        }
+        save_data(data)
+    elif "penalty_usage" not in data["vault"]:
+        data["vault"]["penalty_usage"] = {
+            "by_day": {},
+            "by_penalty": {}
         }
         save_data(data)
     return data["vault"]
@@ -57,6 +67,32 @@ def init_vault():
 def open_vault_day(day_number):
     """Marks a specific day as opened."""
     data = load_data()
+    if "vault" not in data:
+        init_vault()
+        data = load_data()
     if "vault" in data and day_number not in data["vault"]["opened_days"]:
         data["vault"]["opened_days"].append(day_number)
         save_data(data)
+
+
+def record_penalty_usage(day_number, penalty_text):
+    """Assigns a penalty once per vault day and counts overall penalty usage."""
+    data = load_data()
+    if "vault" not in data:
+        data["vault"] = init_vault()
+    vault = data["vault"]
+    usage = vault.setdefault("penalty_usage", {"by_day": {}, "by_penalty": {}})
+    by_day = usage.setdefault("by_day", {})
+    by_penalty = usage.setdefault("by_penalty", {})
+    day_key = str(day_number)
+
+    if day_key in by_day:
+        return by_day[day_key]["penalty"]
+
+    by_day[day_key] = {
+        "penalty": penalty_text,
+        "timestamp": datetime.now().isoformat()
+    }
+    by_penalty[penalty_text] = by_penalty.get(penalty_text, 0) + 1
+    save_data(data)
+    return penalty_text

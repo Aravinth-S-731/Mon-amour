@@ -95,6 +95,8 @@ body {
     justify-content: center;
     align-items: center;
     z-index: 1000;
+    box-sizing: border-box;
+    padding: 24px;
 }
 
 .popup-overlay.hidden { display: none; }
@@ -105,8 +107,11 @@ body {
     border-radius: 16px;
     text-align: center;
     max-width: 400px;
-    width: 90%;
+    width: 100%;
+    max-height: calc(100vh - 48px);
+    overflow-y: auto;
     box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+    box-sizing: border-box;
 }
 
 .note-text { font-family: 'Lily Script One', cursive; font-size: 1.3rem; color: #6c2a5f; margin: 2rem 0; }
@@ -116,6 +121,34 @@ button { padding: 10px 20px; border: none; border-radius: 8px; font-weight: bold
 .accept-btn { background: #e89ab2; color: white; }
 .close-btn { background: #ddd; color: #333; }
 button:hover { transform: translateY(-2px); }
+
+@media (max-width: 600px) {
+    .popup-overlay {
+        padding: 24px 16px;
+    }
+
+    .popup-box {
+        max-height: calc(100vh - 48px);
+        padding: 1.5rem 1.25rem;
+    }
+
+    .note-text {
+        margin: 1.25rem 0;
+        font-size: 1.05rem;
+        line-height: 1.5;
+    }
+
+    .penalty-buttons {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+    .penalty-buttons button {
+        width: 100%;
+        box-sizing: border-box;
+    }
+}
 
 
 /* ==========================================

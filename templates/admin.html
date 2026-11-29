@@ -129,6 +129,26 @@
             font-size: 1.1rem; 
             padding: 12px;
         }
+        .usage-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 12px;
+            font-size: 0.95rem;
+        }
+        .usage-table th,
+        .usage-table td {
+            border: 1px solid var(--glass-border);
+            padding: 10px;
+            text-align: left;
+            vertical-align: top;
+        }
+        .usage-table th {
+            background: rgba(74, 14, 78, 0.12);
+        }
+        .usage-scroll {
+            max-height: 420px;
+            overflow-y: auto;
+        }
     </style>
 </head>
 <body>
@@ -165,6 +185,60 @@
         <h2>📝 Edit Penalties</h2>
         <textarea id="penalties-input">{{ penalties | tojson(indent=2) }}</textarea>
         <button onclick="savePenalties()">Save Penalties</button>
+    </div>
+
+    <!-- PENALTY USAGE TRACKER -->
+    <div class="glass-panel">
+        <h2>📊 Penalty Usage Tracker</h2>
+        <p>See which penalties were assigned, the vault day they were assigned to, and how many times each penalty has been used.</p>
+
+        <h3>Usage by Penalty</h3>
+        <div class="usage-scroll">
+            <table class="usage-table">
+                <thead>
+                    <tr>
+                        <th>Penalty</th>
+                        <th>Times Used</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for penalty_text, count in penalty_usage.get('by_penalty', {}).items() %}
+                    <tr>
+                        <td>{{ penalty_text }}</td>
+                        <td><strong>{{ count }}</strong></td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="2">No penalties have been assigned yet.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <h3 style="margin-top: 1.5rem;">Usage by Vault Day</h3>
+        <div class="usage-scroll">
+            <table class="usage-table">
+                <thead>
+                    <tr>
+                        <th>Day</th>
+                        <th>Penalty Used</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for day, usage in penalty_usage.get('by_day', {}).items() %}
+                    <tr>
+                        <td>Day {{ day }}</td>
+                        <td>{{ usage.penalty }}</td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="2">No vault days have used a penalty yet.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
     </div>
 
     <!-- DANGER ZONE -->
