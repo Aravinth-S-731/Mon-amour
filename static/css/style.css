@@ -52,6 +52,26 @@ button:hover {
   display: none;
 }
 
+#skip-animation-btn {
+  margin-top: 1.5rem;
+  background-color: transparent;
+  color: white;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 999px;
+  font-size: 0.85rem;
+  padding: 0.55rem 1.2rem;
+  opacity: 0.75;
+}
+
+#skip-animation-btn:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+  opacity: 1;
+}
+
+#skip-animation-btn.hidden {
+  display: none;
+}
+
 /* Mobile scaling */
 @media (max-width: 600px) {
   #typewriter {
