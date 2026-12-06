@@ -14,7 +14,7 @@
     <!-- Hidden data to pass to JavaScript for the countdown -->
     <div id="vault-data" 
          data-is-countdown="{{ 'true' if is_countdown else 'false' }}" 
-         data-target="{{ target_date if is_countdown else '' }}">
+         data-target="{{ target_datetime }}">
     </div>
 
     {% if is_countdown %}
@@ -63,7 +63,7 @@
                 </div>
             </div>
         </div>
-        <p class="target-date-text">Unlocks on December 7th, 2026</p>
+        <p class="target-date-text">Unlocks on {{ target_label }}</p>
 
     {% else %}
         <!-- ============================== -->

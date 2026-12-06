@@ -1,9 +1,8 @@
 from flask import Flask, render_template, request, redirect, url_for, session, flash
-from datetime import timedelta
+from datetime import datetime, timedelta
 from utils import send_notification_email
-from progress_manager import get_progress, set_progress, reset_progress, init_vault, open_vault_day, record_penalty_usage
+from progress_manager import get_progress, set_progress, reset_progress, init_vault, open_vault_day, record_penalty_usage, get_vault_unlock_settings, save_vault_unlock_settings
 from werkzeug.utils import secure_filename
-from datetime import datetime
 import re, os, json
 
 app = Flask(__name__)
@@ -36,6 +35,17 @@ def save_json(filepath, data):
 
 # Load the real notes once when the server starts
 VAULT_NOTES = load_json(NOTES_FILE, {})
+
+
+def get_vault_unlock_state():
+    settings = get_vault_unlock_settings()
+    manually_unlocked = settings["unlocked"]
+    target_datetime = datetime.strptime(
+        settings["unlocked_at"] if manually_unlocked else settings["unlock_at"],
+        "%Y-%m-%dT%H:%M"
+    )
+    return settings, manually_unlocked, target_datetime, datetime.now()
+
 
 # --- CORE ROUTES ---
 
@@ -73,9 +83,6 @@ def dashboard():
 
 # --- THE VAULT LOGIC ---
 
-# TARGET_START_DATE = "2025-11-30" # Temp test date, Comment below and uncomment the next line for the real date
-TARGET_START_DATE = "2026-12-07" # The big day!
-
 @app.route('/vault')
 def vault():
     if not session.get("authenticated"):
@@ -85,27 +92,38 @@ def vault():
     
     if not vault_data:
         vault_data = init_vault()
-        
-    target_date = datetime.strptime(TARGET_START_DATE, "%Y-%m-%d").date()
-    today = datetime.now().date()
 
-    is_countdown = today < target_date
+    _, manually_unlocked, target_datetime, now = get_vault_unlock_state()
+    is_countdown = not manually_unlocked and now < target_datetime
 
     if is_countdown:
-        return render_template("vault.html", is_countdown=True, target_date=TARGET_START_DATE, current_day=0, opened_days=[])
+        return render_template(
+            "vault.html",
+            is_countdown=True,
+            target_datetime=target_datetime.strftime("%Y-%m-%dT%H:%M"),
+            target_label=target_datetime.strftime("%B %d, %Y at %I:%M %p"),
+            current_day=0,
+            opened_days=[]
+        )
     else:
-        days_passed = (today - target_date).days
+        days_passed = (now - target_datetime).days
         current_day = days_passed + 1
-        return render_template("vault.html", is_countdown=False, current_day=current_day, opened_days=vault_data.get("opened_days", []))
+        return render_template(
+            "vault.html",
+            is_countdown=False,
+            target_datetime="",
+            target_label="",
+            current_day=current_day,
+            opened_days=vault_data.get("opened_days", [])
+        )
 
 @app.route('/api/open_note', methods=['POST'])
 def open_note():
     if not session.get("authenticated"):
         return {"status": "error", "message": "Unauthorized"}, 401
         
-    target_date = datetime.strptime(TARGET_START_DATE, "%Y-%m-%d").date()
-    today = datetime.now().date()
-    if today < target_date:
+    _, manually_unlocked, target_datetime, now = get_vault_unlock_state()
+    if not manually_unlocked and now < target_datetime:
         return {"status": "locked", "message": "The vault is still sealed! ⏳"}
         
     data = request.get_json(silent=True) or {}
@@ -121,7 +139,7 @@ def open_note():
     if not vault_data:
         vault_data = init_vault()
     
-    current_day = (today - target_date).days + 1
+    current_day = (now - target_datetime).days + 1
     opened_days = vault_data.get("opened_days", [])
 
     if day_number > current_day:
@@ -148,6 +166,10 @@ def open_note():
 def pay_penalty():
     if not session.get("authenticated"):
         return {"status": "error"}, 401
+
+    _, manually_unlocked, target_datetime, now = get_vault_unlock_state()
+    if not manually_unlocked and now < target_datetime:
+        return {"status": "locked", "message": "The vault is still sealed! ⏳"}
         
     data = request.get_json(silent=True) or {}
     try:
@@ -177,6 +199,8 @@ def admin_dashboard(token):
     vault_notes = load_json(NOTES_FILE, {})
     penalties = load_json(PENALTIES_FILE, ["You owe me a 10-minute head massage."])
     progress = get_progress()
+    vault_unlock_settings, manually_unlocked, target_datetime, now = get_vault_unlock_state()
+    vault_is_unlocked = manually_unlocked or now >= target_datetime
     penalty_usage = progress.get("vault", {}).get("penalty_usage", {"by_day": {}, "by_penalty": {}})
     
     # Pass vault_notes instead of notes
@@ -186,6 +210,8 @@ def admin_dashboard(token):
         vault_notes=vault_notes,
         penalties=penalties,
         progress=progress,
+        vault_unlock_settings=vault_unlock_settings,
+        vault_is_unlocked=vault_is_unlocked,
         penalty_usage=penalty_usage
     )
 
@@ -218,10 +244,28 @@ def admin_update_api(token):
     if token != "262921":
         return {"status": "error"}, 403
         
-    req = request.json
+    req = request.get_json(silent=True) or {}
     update_type = req.get("type")
     
-    if update_type == "penalties":
+    if update_type == "vault_unlock":
+        unlocked = req.get("unlocked")
+        if not isinstance(unlocked, bool):
+            return {"status": "error", "message": "Choose whether the vault is unlocked."}, 400
+
+        current_settings = get_vault_unlock_settings()
+        if unlocked:
+            unlock_at = current_settings["unlock_at"]
+        else:
+            unlock_at = req.get("unlock_at", "")
+            try:
+                scheduled_unlock = datetime.strptime(unlock_at, "%Y-%m-%dT%H:%M")
+            except (TypeError, ValueError):
+                return {"status": "error", "message": "Enter a valid unlock date and time."}, 400
+            if scheduled_unlock <= datetime.now():
+                return {"status": "error", "message": "The scheduled unlock must be in the future."}, 400
+
+        save_vault_unlock_settings(unlocked, unlock_at)
+    elif update_type == "penalties":
         save_json(PENALTIES_FILE, req.get("data", []))
     elif update_type == "note":
         notes = load_json(NOTES_FILE, {})

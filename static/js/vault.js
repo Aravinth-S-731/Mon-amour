@@ -4,8 +4,7 @@
 const vaultData = document.getElementById('vault-data');
 
 if (vaultData && vaultData.dataset.isCountdown === 'true') {
-    const targetString = vaultData.dataset.target + "T00:00:00";
-    const targetDate = new Date(targetString).getTime();
+    const targetDate = new Date(vaultData.dataset.target).getTime();
 
     // Helper function to flip the entire calendar page
     function updateFlip(textId, pageId, newValue) {

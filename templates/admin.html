@@ -149,6 +149,32 @@
             max-height: 420px;
             overflow-y: auto;
         }
+        .unlock-setting {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 1rem 0;
+            font-weight: bold;
+        }
+        .unlock-setting input {
+            width: 20px;
+            height: 20px;
+            accent-color: var(--deep-purple);
+        }
+        .unlock-schedule {
+            margin-bottom: 1rem;
+        }
+        .unlock-schedule input {
+            display: block;
+            max-width: 100%;
+            margin-top: 8px;
+            padding: 10px;
+            border: 1px solid var(--glass-border);
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.7);
+            color: var(--deep-purple);
+            font: inherit;
+        }
     </style>
 </head>
 <body>
@@ -157,6 +183,26 @@
     <div class="glass-panel">
         <h1>Welcome, Arvi 💜</h1>
         <p>This is your master control room. Changes made here happen instantly.</p>
+    </div>
+
+    <!-- VAULT UNLOCK CONTROL -->
+    <div class="glass-panel">
+        <h2>🔓 Vault Unlock Control</h2>
+        <p>Unlock the vault immediately, or set the date and time when it should open automatically.</p>
+        <p>Scheduled times use the app server's local timezone.</p>
+        <label class="unlock-setting" for="vault-unlocked">
+            <input id="vault-unlocked" type="checkbox" {% if vault_is_unlocked %}checked{% endif %} onchange="toggleUnlockSchedule()">
+            Vault is unlocked
+        </label>
+        <div id="unlock-schedule" class="unlock-schedule">
+            <label for="vault-unlock-at">Unlock date and time</label>
+            <input
+                id="vault-unlock-at"
+                type="datetime-local"
+                value="{{ vault_unlock_settings.get('unlock_at', '2026-12-07T00:00') }}"
+            >
+        </div>
+        <button onclick="saveVaultUnlock()">Save Vault Unlock Settings</button>
     </div>
 
     <!-- VAULT NOTES MANAGER -->
@@ -256,6 +302,21 @@
 
 <script>
     const token = "{{ token }}";
+
+    function toggleUnlockSchedule() {
+        const isUnlocked = document.getElementById('vault-unlocked').checked;
+        document.getElementById('unlock-schedule').style.display = isUnlocked ? 'none' : 'block';
+    }
+
+    function saveVaultUnlock() {
+        apiCall("update", {
+            type: "vault_unlock",
+            unlocked: document.getElementById('vault-unlocked').checked,
+            unlock_at: document.getElementById('vault-unlock-at').value
+        });
+    }
+
+    toggleUnlockSchedule();
     
     // --- VAULT NOTES LOGIC ---
     let vaultNotes = {{ vault_notes | default('{}') | tojson | safe }};
@@ -376,11 +437,11 @@
                 body: JSON.stringify(payload)
             });
             const result = await response.json();
-            if (result.status === "success") {
+            if (response.ok && result.status === "success") {
                 alert("Success!");
                 location.reload(); // Refresh to see confirmed changes
             } else {
-                alert("Something went wrong.");
+                alert(result.message || "Something went wrong.");
             }
         } catch (error) {
             alert("Connection error.");
