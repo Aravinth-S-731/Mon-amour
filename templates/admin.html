@@ -233,6 +233,43 @@
         <button onclick="savePenalties()">Save Penalties</button>
     </div>
 
+    <!-- MISSED VAULT DAYS -->
+    <div class="glass-panel">
+        <h2>🔐 Missed Vault Days</h2>
+        <p>Release a day only after its penalty is confirmed complete.</p>
+        <div class="usage-scroll">
+            <table class="usage-table">
+                <thead>
+                    <tr>
+                        <th>Day</th>
+                        <th>Penalty</th>
+                        <th>Status</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for missed_day in missed_vault_days %}
+                    <tr>
+                        <td>Day {{ missed_day.day }}</td>
+                        <td>{{ missed_day.penalty or "Not viewed yet" }}</td>
+                        <td>{{ "Penalty confirmed" if missed_day.penalty_completed else "Waiting for penalty" }}</td>
+                        <td>
+                            <button
+                                onclick="releaseVaultDay({{ missed_day.day }})"
+                                {% if not missed_day.penalty_completed %}disabled{% endif %}
+                            >Release</button>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="4">No missed vault days are waiting for release.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
     <!-- PENALTY USAGE TRACKER -->
     <div class="glass-panel">
         <h2>📊 Penalty Usage Tracker</h2>
@@ -462,6 +499,12 @@
             apiCall("update", { type: "penalties", data: data });
         } catch (e) {
             alert("Invalid JSON format! Make sure it looks like [\"Penalty 1\", \"Penalty 2\"]");
+        }
+    }
+
+    function releaseVaultDay(day) {
+        if (confirm(`Release Day ${day} now?`)) {
+            apiCall("update", { type: "release_vault_day", day: day });
         }
     }
 </script>

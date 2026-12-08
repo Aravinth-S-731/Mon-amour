@@ -76,6 +76,7 @@ def init_vault():
         data["vault"] = {
             "start_date": datetime.now().strftime("%Y-%m-%d"),
             "opened_days": [], # List of integers representing days she successfully opened
+            "released_days": [],
             "penalty_usage": {
                 "by_day": {},
                 "by_penalty": {}
@@ -88,6 +89,9 @@ def init_vault():
             "by_penalty": {}
         }
         save_data(data)
+    if "released_days" not in data["vault"]:
+        data["vault"]["released_days"] = []
+        save_data(data)
     return data["vault"]
 
 def open_vault_day(day_number):
@@ -98,6 +102,19 @@ def open_vault_day(day_number):
         data = load_data()
     if "vault" in data and day_number not in data["vault"]["opened_days"]:
         data["vault"]["opened_days"].append(day_number)
+        save_data(data)
+
+
+def release_vault_day(day_number):
+    """Allows access to a missed day without marking its note as viewed."""
+    data = load_data()
+    if "vault" not in data:
+        init_vault()
+        data = load_data()
+
+    released_days = data["vault"].setdefault("released_days", [])
+    if day_number not in released_days:
+        released_days.append(day_number)
         save_data(data)
 
 
@@ -122,3 +139,17 @@ def record_penalty_usage(day_number, penalty_text):
     by_penalty[penalty_text] = by_penalty.get(penalty_text, 0) + 1
     save_data(data)
     return penalty_text
+
+
+def mark_penalty_completed(day_number):
+    """Records that the user reports completing a day's assigned penalty."""
+    data = load_data()
+    vault = data.get("vault", {})
+    usage = vault.get("penalty_usage", {})
+    day_usage = usage.get("by_day", {}).get(str(day_number))
+    if not day_usage:
+        return False
+
+    day_usage["completed_at"] = datetime.now().isoformat()
+    save_data(data)
+    return True

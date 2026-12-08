@@ -70,6 +70,7 @@ body {
 
 /* Grid States */
 .day-card.opened { background: #dcd0ff; border: 1px solid #c1a8eb; }
+.day-card.released { background: #e4f3e7; border: 1px solid #a8d5b0; }
 .day-card.future { opacity: 0.4; cursor: not-allowed; }
 .day-card.missed { background: #ffd1d1; border: 1px solid #ff9999; }
 .day-card.today {

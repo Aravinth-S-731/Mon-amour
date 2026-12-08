@@ -79,6 +79,8 @@
                 {% set status = "future" %}
                 {% if i in opened_days %}
                     {% set status = "opened" %}
+                {% elif i in released_days %}
+                    {% set status = "released" %}
                 {% elif i == current_day %}
                     {% set status = "today" %}
                 {% elif i < current_day %}
@@ -89,6 +91,7 @@
                     <span class="day-number">{{ i }}</span>
                     <span class="icon">
                         {% if status == 'opened' %} 📖
+                        {% elif status == 'released' %} 🔓
                         {% elif status == 'today' %} 💌
                         {% elif status == 'missed' %} ⚠️
                         {% else %} 🔒 {% endif %}
@@ -114,10 +117,11 @@
             <h2>Uh oh... 🚨</h2>
             <p>You missed a day! To unlock this note, you must pay the price:</p>
             <div id="penalty-text" class="penalty-text"></div>
-            <p class="promise-text">Do you accept the terms?</p>
+            <p class="promise-text">Complete the penalty, then confirm it. The note stays locked until Arvi releases it.</p>
+            <p id="penalty-status" class="promise-text" aria-live="polite"></p>
             <div class="penalty-buttons">
-                <button id="accept-penalty-btn" class="accept-btn">I Accept 😔❤️</button>
-                <button class="close-btn" onclick="closePopups()">Nevermind</button>
+                <button id="confirm-penalty-btn" class="accept-btn">I completed this penalty</button>
+                <button class="close-btn" onclick="closePopups()">Close</button>
             </div>
         </div>
     </div>

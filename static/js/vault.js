@@ -62,7 +62,8 @@ const penaltyPopup = document.getElementById('penalty-popup');
 const noteTitle = document.getElementById('note-title');
 const noteContent = document.getElementById('note-content');
 const penaltyTextElement = document.getElementById('penalty-text');
-const acceptPenaltyBtn = document.getElementById('accept-penalty-btn');
+const penaltyStatus = document.getElementById('penalty-status');
+const confirmPenaltyBtn = document.getElementById('confirm-penalty-btn');
 
 let currentPenaltyDay = null;
 let currentPenaltyText = "";
@@ -96,8 +97,7 @@ document.querySelectorAll('.day-card').forEach(card => {
             card.querySelector('.icon').innerText = "📖";
         } 
         else if (result.status === "penalty") {
-            // Pass the penalty text sent straight from your Python backend!
-            triggerPenalty(day, result.penalty_text);
+            triggerPenalty(day, result.penalty_text, result.penalty_completed);
         }
     });
 });
@@ -110,16 +110,23 @@ function showNote(day, text) {
 }
 
 // Accepts the dynamic text from the server
-function triggerPenalty(day, serverPenaltyText) {
+function triggerPenalty(day, serverPenaltyText, penaltyCompleted) {
     currentPenaltyDay = day;
     currentPenaltyText = serverPenaltyText; 
     penaltyTextElement.innerText = currentPenaltyText;
+    penaltyStatus.innerText = penaltyCompleted
+        ? "Penalty confirmed. Waiting for Arvi to release this day."
+        : "";
+    confirmPenaltyBtn.disabled = penaltyCompleted;
+    confirmPenaltyBtn.innerText = penaltyCompleted
+        ? "Waiting for release..."
+        : "I completed this penalty";
     penaltyPopup.classList.remove('hidden');
 }
 
-// When she accepts the penalty
-acceptPenaltyBtn.addEventListener('click', async () => {
-    acceptPenaltyBtn.innerText = "Processing... ⏳";
+confirmPenaltyBtn.addEventListener('click', async () => {
+    confirmPenaltyBtn.disabled = true;
+    confirmPenaltyBtn.innerText = "Recording... ⏳";
     
     const response = await fetch('/api/pay_penalty', {
         method: 'POST',
@@ -129,17 +136,13 @@ acceptPenaltyBtn.addEventListener('click', async () => {
     
     const result = await response.json();
     
-    if (result.status === "success") {
-        // Find the card and update it visually
-        const card = document.querySelector(`.day-card[data-day="${currentPenaltyDay}"]`);
-        if (card) {
-            card.classList.remove('missed');
-            card.classList.add('opened');
-            card.querySelector('.icon').innerText = "📖";
-        }
-        
-        acceptPenaltyBtn.innerText = "I Accept 😔❤️";
-        showNote(currentPenaltyDay, result.note);
+    if (result.status === "pending_approval") {
+        penaltyStatus.innerText = result.message;
+        confirmPenaltyBtn.innerText = "Waiting for release...";
+    } else {
+        penaltyStatus.innerText = result.message || "Unable to record the penalty.";
+        confirmPenaltyBtn.disabled = false;
+        confirmPenaltyBtn.innerText = "I completed this penalty";
     }
 });
 
