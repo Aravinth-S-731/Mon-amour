@@ -2,3 +2,4 @@
 user_progress.json
 .env
 __pycache__
+instance/

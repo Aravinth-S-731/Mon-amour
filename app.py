@@ -1,12 +1,102 @@
 from flask import Flask, render_template, request, redirect, url_for, session, flash
 from datetime import datetime, timedelta
+from contextlib import closing
 from utils import send_notification_email
 from progress_manager import get_progress, set_progress, reset_progress, init_vault, open_vault_day, release_vault_day, record_penalty_usage, mark_penalty_completed, get_vault_unlock_settings, save_vault_unlock_settings
 from werkzeug.utils import secure_filename
-import re, os, json
+import hmac, re, os, json, sqlite3, time
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "dev-secret-please-change")
+LOGIN_PIN = os.getenv("LOGIN_PIN", "").strip()
+if LOGIN_PIN and not re.fullmatch(r"[0-9]{6}", LOGIN_PIN):
+    raise RuntimeError("LOGIN_PIN must contain exactly 6 digits.")
+
+AUTH_ATTEMPTS_DB = os.path.join(app.instance_path, "login_attempts.sqlite3")
+MAX_LOGIN_ATTEMPTS = 5
+LOGIN_ATTEMPT_WINDOW_SECONDS = 15 * 60
+os.makedirs(app.instance_path, exist_ok=True)
+
+
+def init_login_attempt_store():
+    with closing(sqlite3.connect(AUTH_ATTEMPTS_DB, timeout=5)) as connection:
+        with connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS login_attempts (
+                    client_id TEXT PRIMARY KEY,
+                    failed_attempts INTEGER NOT NULL,
+                    window_started REAL NOT NULL,
+                    locked_until REAL
+                )
+                """
+            )
+
+
+def get_login_lockout_seconds(client_id):
+    now = time.time()
+    with closing(sqlite3.connect(AUTH_ATTEMPTS_DB, timeout=5)) as connection:
+        row = connection.execute(
+            "SELECT locked_until FROM login_attempts WHERE client_id = ?",
+            (client_id,)
+        ).fetchone()
+    if row and row[0] and row[0] > now:
+        return int(row[0] - now + 0.999)
+    return 0
+
+
+def record_failed_login(client_id):
+    now = time.time()
+    with closing(sqlite3.connect(AUTH_ATTEMPTS_DB, timeout=5)) as connection:
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """
+                DELETE FROM login_attempts
+                WHERE window_started < ?
+                  AND (locked_until IS NULL OR locked_until <= ?)
+                """,
+                (now - LOGIN_ATTEMPT_WINDOW_SECONDS, now)
+            )
+            row = connection.execute(
+                "SELECT failed_attempts, window_started FROM login_attempts WHERE client_id = ?",
+                (client_id,)
+            ).fetchone()
+
+            if not row or now - row[1] >= LOGIN_ATTEMPT_WINDOW_SECONDS:
+                failed_attempts = 1
+                window_started = now
+            else:
+                failed_attempts = row[0] + 1
+                window_started = row[1]
+
+            locked_until = (
+                now + LOGIN_ATTEMPT_WINDOW_SECONDS
+                if failed_attempts >= MAX_LOGIN_ATTEMPTS
+                else None
+            )
+            connection.execute(
+                """
+                INSERT INTO login_attempts (client_id, failed_attempts, window_started, locked_until)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(client_id) DO UPDATE SET
+                    failed_attempts = excluded.failed_attempts,
+                    window_started = excluded.window_started,
+                    locked_until = excluded.locked_until
+                """,
+                (client_id, failed_attempts, window_started, locked_until)
+            )
+    return LOGIN_ATTEMPT_WINDOW_SECONDS if locked_until else 0
+
+
+def clear_login_attempts(client_id):
+    with closing(sqlite3.connect(AUTH_ATTEMPTS_DB, timeout=5)) as connection:
+        with connection:
+            connection.execute("DELETE FROM login_attempts WHERE client_id = ?", (client_id,))
+
+
+init_login_attempt_store()
+
 JOURNEY_ORDER = ["puzzle", "gallery", "name_guess", "poem", "timeline", "video"]
 
 # ⏳ Set session timeout to 60 minutes
@@ -58,21 +148,77 @@ def index():
 @app.route('/verify_code', methods=['POST'])
 def verify_code():
     entered_code = request.form.get('code', '').strip()
+    login_method = request.form.get("login_method", "pin")
+    if login_method not in {"pin", "backup"}:
+        return render_template(
+            "index.html",
+            error="Choose a valid login method.",
+            login_method="pin"
+        ), 400
 
-    her_name = "Shanthi"
-    her_birth_date = "26"
-    star_sign = "Sagittarius"
+    client_id = request.remote_addr or "unknown"
+    retry_after = get_login_lockout_seconds(client_id)
+    if retry_after:
+        response = app.make_response((
+            render_template(
+                "index.html",
+                error="Too many failed attempts. Please try again in 15 minutes.",
+                login_method=login_method
+            ),
+            429
+        ))
+        response.headers["Retry-After"] = str(retry_after)
+        return response
 
-    expected_code = (her_name[:4].capitalize() + her_birth_date + star_sign[0].upper())
+    if login_method == "pin":
+        if not LOGIN_PIN:
+            return render_template(
+                "index.html",
+                error="PIN login is not configured. Use the backup code.",
+                login_method="pin"
+            ), 503
+        is_valid = (
+            re.fullmatch(r"[0-9]{6}", entered_code) is not None
+            and hmac.compare_digest(entered_code, LOGIN_PIN)
+        )
+    else:
+        her_name = "Shanthi"
+        her_birth_date = "26"
+        star_sign = "Sagittarius"
+        expected_code = her_name[:4].capitalize() + her_birth_date + star_sign[0].upper()
+        is_valid = hmac.compare_digest(entered_code, expected_code)
 
-    if entered_code == expected_code:
+    if is_valid:
+        clear_login_attempts(client_id)
+        session.clear()
         session.permanent = True
         session["authenticated"] = True
-        send_notification_email("She cracked the code 🗝️", "She entered the correct code and logged in.")
-        return redirect(url_for('dashboard'))
-    else:
-        send_notification_email("Wrong code attempt ❌", f"She entered an incorrect code: '{entered_code}'")
-        return render_template("index.html", wrong_code=True, error="Incorrect code 🥲")
+        send_notification_email("Login successful 🗝️", "The correct login credential was entered.")
+        return render_template("index.html", login_success=True)
+
+    retry_after = record_failed_login(client_id)
+    if retry_after:
+        send_notification_email(
+            "Login temporarily locked 🔒",
+            "Login was temporarily locked after repeated failed attempts."
+        )
+        response = app.make_response((
+            render_template(
+                "index.html",
+                error="Too many failed attempts. Please try again in 15 minutes.",
+                login_method=login_method
+            ),
+            429
+        ))
+        response.headers["Retry-After"] = str(retry_after)
+        return response
+
+    error = "Incorrect PIN." if login_method == "pin" else "Incorrect backup code."
+    return render_template(
+        "index.html",
+        error=error,
+        login_method=login_method
+    )
 
 @app.route('/dashboard')
 def dashboard():

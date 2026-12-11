@@ -1,5 +1,11 @@
 # Mon-amour
 
+## Login setup
+
+The login screen uses a fixed six-digit PIN by default. Set `LOGIN_PIN` to a six-digit value in the local `.env` file or in the PythonAnywhere app environment. The existing code remains available through **Use backup code**. Five failed attempts from the same client address trigger a 15-minute lockout; its SQLite state is stored in `instance/login_attempts.sqlite3`.
+
+The app also uses `SECRET_KEY` to sign login sessions. Set it to a long, random value in both environments, keep it private, and restart the app after changing either setting. The existing `.env` file is ignored by Git.
+
 🏮 1. Lantern at Sunset
 “She lets go of worries like lanterns on water —
 quietly, one by one, lighting up the dusk.

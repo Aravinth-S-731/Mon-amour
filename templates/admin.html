@@ -74,6 +74,26 @@
             font-size: 1rem;
             box-sizing: border-box;
         }
+        .note-status-filters {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+        .note-status-filter {
+            margin: 0;
+            border: 1px solid var(--glass-border);
+            background: rgba(255, 255, 255, 0.55);
+            color: var(--deep-purple);
+        }
+        .note-status-filter[aria-pressed="true"] {
+            background: var(--deep-purple);
+            color: white;
+        }
+        .notes-result-count {
+            margin: 0 0 10px;
+            font-size: 0.9rem;
+        }
         .notes-list {
             /* Max height to keep the panel manageable */
             max-height: 550px; 
@@ -208,9 +228,19 @@
     <!-- VAULT NOTES MANAGER -->
     <div class="glass-panel">
         <h2>📖 Vault Notes Editor (365 Days)</h2>
-        <p>Search, review, and edit any day's note. Make sure to click "Save All Notes" when you're done.</p>
+        <p>Unopened days are shown first. Switch to opened days to review notes already viewed. Search applies to the selected group.</p>
         
         <input type="text" id="noteSearch" class="search-bar" placeholder="Search by day (e.g., '26') or keyword (e.g., 'nga', 'train')..." oninput="handleSearch()">
+
+        <div class="note-status-filters" aria-label="Filter notes by opened status">
+            <button type="button" id="unopenedDaysFilter" class="note-status-filter" aria-pressed="true" onclick="setNoteStatusFilter('unopened')">
+                Unopened (<span id="unopenedDaysCount">0</span>)
+            </button>
+            <button type="button" id="openedDaysFilter" class="note-status-filter" aria-pressed="false" onclick="setNoteStatusFilter('opened')">
+                Opened (<span id="openedDaysCount">0</span>)
+            </button>
+        </div>
+        <p id="notesResultCount" class="notes-result-count" aria-live="polite"></p>
         
         <div class="notes-list" id="notesContainer">
             <!-- Notes will be injected here via JavaScript -->
@@ -358,46 +388,73 @@
     // --- VAULT NOTES LOGIC ---
     let vaultNotes = {{ vault_notes | default('{}') | tojson | safe }};
     const openedDays = {{ progress.get('vault', {}).get('opened_days', []) | tojson | safe }};
+    const openedDaySet = new Set(openedDays.map(Number));
     
-    // Pagination settings
     const NOTES_PER_PAGE = 30;
     let currentPage = 1;
-    let isSearching = false; // Flag to know if we are currently filtering
+    let selectedNoteStatus = 'unopened';
 
-    function renderNotes(filteredDays = null) {
+    function getDaysForStatus(status) {
+        const showOpened = status === 'opened';
+        const days = [];
+        for (let day = 1; day <= 365; day++) {
+            if (openedDaySet.has(day) === showOpened) {
+                days.push(day);
+            }
+        }
+        return days;
+    }
+
+    function getDaysForSelectedStatus() {
+        return getDaysForStatus(selectedNoteStatus);
+    }
+
+    function renderNotes() {
         const container = document.getElementById('notesContainer');
-        container.innerHTML = ''; // Clear current view
-        
+        container.innerHTML = '';
         const controls = document.getElementById('paginationControls');
-        
-        let daysToRender = [];
+        const searchTerm = document.getElementById('noteSearch').value.toLowerCase().trim();
+        const matchingDays = getDaysForSelectedStatus().filter(day => {
+            const noteText = (vaultNotes[day] || '').toLowerCase();
+            return !searchTerm || day.toString() === searchTerm || noteText.includes(searchTerm);
+        });
+        const isSearching = searchTerm !== '';
+        let daysToRender;
 
-        if (isSearching && filteredDays !== null) {
-            // If searching, render exactly what the search found (ignore pagination)
-            daysToRender = filteredDays;
-            controls.style.display = 'none'; // Hide pagination while searching
+        if (isSearching) {
+            daysToRender = matchingDays;
+            controls.style.display = 'none';
         } else {
-            // If NOT searching, calculate pagination
             controls.style.display = 'flex';
-            const totalPages = Math.ceil(365 / NOTES_PER_PAGE);
+            const totalPages = Math.max(1, Math.ceil(matchingDays.length / NOTES_PER_PAGE));
+            currentPage = Math.min(currentPage, totalPages);
             document.getElementById('pageIndicator').innerText = `Page ${currentPage} of ${totalPages}`;
-            
-            // Disable buttons if at edges
             document.getElementById('prevBtn').disabled = currentPage === 1;
             document.getElementById('nextBtn').disabled = currentPage === totalPages;
 
-            const startDay = (currentPage - 1) * NOTES_PER_PAGE + 1;
-            const endDay = Math.min(startDay + NOTES_PER_PAGE - 1, 365);
-            
-            for (let i = startDay; i <= endDay; i++) {
-                daysToRender.push(i);
-            }
+            const startIndex = (currentPage - 1) * NOTES_PER_PAGE;
+            daysToRender = matchingDays.slice(startIndex, startIndex + NOTES_PER_PAGE);
         }
 
-        // Render the calculated days
+        const resultCount = document.getElementById('notesResultCount');
+        const statusLabel = selectedNoteStatus === 'opened' ? 'opened' : 'unopened';
+        const dayLabel = matchingDays.length === 1 ? 'day' : 'days';
+        resultCount.textContent = isSearching
+            ? `${matchingDays.length} ${statusLabel} ${dayLabel} found`
+            : `${matchingDays.length} ${statusLabel} ${dayLabel}`;
+
+        if (daysToRender.length === 0) {
+            const emptyMessage = document.createElement('p');
+            emptyMessage.textContent = isSearching
+                ? `No ${statusLabel} days match your search.`
+                : `There are no ${statusLabel} days.`;
+            container.appendChild(emptyMessage);
+            return;
+        }
+
         daysToRender.forEach(day => {
             const noteText = vaultNotes[day] || "";
-            const isOpened = openedDays.includes(day);
+            const isOpened = openedDaySet.has(day);
             const badgeHtml = isOpened 
                 ? `<span class="status-badge opened">✓ Opened</span>` 
                 : `<span class="status-badge">Locked</span>`;
@@ -412,45 +469,36 @@
         });
     }
 
-    // Handles the Global Search
     function handleSearch() {
-        const searchTerm = document.getElementById('noteSearch').value.toLowerCase().trim();
-        
-        if (searchTerm === "") {
-            isSearching = false;
-            renderNotes(); // Go back to normal pagination view
-            return;
-        }
-
-        isSearching = true;
-        let foundDays = [];
-
-        // Search the entire 365 days
-        for (let day = 1; day <= 365; day++) {
-            const noteText = (vaultNotes[day] || "").toLowerCase();
-            if (day.toString() === searchTerm || noteText.includes(searchTerm)) {
-                foundDays.push(day);
-            }
-        }
-        
-        renderNotes(foundDays);
-    }
-
-    // Handles next/prev buttons
-    function changePage(direction) {
-        const totalPages = Math.ceil(365 / NOTES_PER_PAGE);
-        currentPage += direction;
-        
-        // Safety check boundaries
-        if (currentPage < 1) currentPage = 1;
-        if (currentPage > totalPages) currentPage = totalPages;
-
-        // Scroll back to the top of the notes list when changing pages
-        document.getElementById('notesContainer').scrollTop = 0; 
+        currentPage = 1;
         renderNotes();
     }
 
-    // Update the JS object as you type
+    function changePage(direction) {
+        currentPage += direction;
+        document.getElementById('notesContainer').scrollTop = 0;
+        renderNotes();
+    }
+
+    function setNoteStatusFilter(status) {
+        selectedNoteStatus = status;
+        currentPage = 1;
+        document.getElementById('unopenedDaysFilter').setAttribute(
+            'aria-pressed',
+            String(status === 'unopened')
+        );
+        document.getElementById('openedDaysFilter').setAttribute(
+            'aria-pressed',
+            String(status === 'opened')
+        );
+        renderNotes();
+    }
+
+    document.getElementById('unopenedDaysCount').textContent =
+        getDaysForStatus('unopened').length;
+    document.getElementById('openedDaysCount').textContent =
+        getDaysForStatus('opened').length;
+
     function updateLocalNote(day, newValue) {
         vaultNotes[day] = newValue;
     }

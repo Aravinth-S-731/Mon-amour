@@ -98,6 +98,10 @@ button:hover {
   z-index: 10;
 }
 
+#popup-overlay.hidden {
+  display: none;
+}
+
 .popup-box {
   background-color: white;
   color: black;
@@ -160,6 +164,299 @@ button:hover {
   text-align: center;
 }
 
+.login-popup {
+  width: min(100%, 370px);
+}
+
+.pin-entry-container {
+  position: relative;
+  width: fit-content;
+  margin: 1.25rem auto;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.pin-digits {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.pin-slot {
+  display: grid;
+  width: 36px;
+  height: 44px;
+  place-items: center;
+  border: 1px solid #d8c8dc;
+  border-radius: 8px;
+  background: #fff;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.pin-slot.is-filled::after {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #4a0e4e;
+  content: "";
+}
+
+.pin-slot.is-current {
+  border-color: #9b59b6;
+}
+
+.pin-entry-container:focus-within .pin-slot.is-current {
+  box-shadow: 0 0 0 3px rgba(155, 89, 182, 0.18);
+}
+
+.pin-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.01;
+  cursor: text;
+  font-size: 16px;
+}
+
+.pin-entry-container.is-error {
+  border-color: #d94355;
+  background: rgba(217, 67, 85, 0.08);
+  animation: pin-shake 300ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+.pin-entry-container.is-error .pin-slot {
+  border-color: #d94355;
+  background: #fff0f1;
+}
+
+@keyframes pin-shake {
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+
+.login-success-panel {
+  padding: 0.5rem 0;
+  animation: login-success-enter 300ms cubic-bezier(0.215, 0.61, 0.355, 1) both;
+}
+
+.login-success-panel p {
+  margin-bottom: 1rem;
+}
+
+.heart-unlock-stage {
+  --key-width: clamp(100px, 28vw, 145px);
+  --key-travel: clamp(30px, 14vw, 58px);
+  position: relative;
+  isolation: isolate;
+  width: min(100%, 380px);
+  height: clamp(260px, 50vw, 280px);
+  margin: 0 auto 0.5rem;
+  overflow: hidden;
+  border: 1px solid rgba(116, 71, 128, 0.14);
+  border-radius: 16px;
+  background: radial-gradient(ellipse at 50% 48%, #f6eff9 0, #fff 72%);
+  perspective: 1000px;
+  transform-style: preserve-3d;
+}
+
+.scene-aura {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(280px, 82%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(176, 115, 199, 0.2), rgba(111, 73, 132, 0.06) 45%, transparent 70%);
+  transform: translate(-50%, -50%);
+}
+
+.scene-ring {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  width: min(340px, 88%);
+  height: 88px;
+  border: 1px solid rgba(116, 71, 128, 0.2);
+  border-radius: 50%;
+  box-shadow: 0 0 24px rgba(176, 115, 199, 0.12);
+  transform: translate3d(-50%, -50%, -40px) rotateX(68deg);
+}
+
+.lock-svg {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: 50%;
+  width: clamp(180px, 52vw, 220px);
+  height: auto;
+  overflow: visible;
+  filter: drop-shadow(0 18px 16px rgba(35, 18, 45, 0.28));
+  transform: translate3d(-50%, -50%, 0) rotateX(8deg) rotateY(-7deg);
+  transform-style: preserve-3d;
+}
+
+.lock-shackle {
+  transform-box: view-box;
+  transform-origin: 160px 104px;
+}
+
+.shackle-shadow {
+  fill: none;
+  stroke: #342541;
+  stroke-linecap: round;
+  stroke-width: 25;
+}
+
+.shackle-metal {
+  fill: none;
+  stroke: url(#shackleMetal);
+  stroke-linecap: round;
+  stroke-width: 15;
+}
+
+.shackle-glint {
+  fill: none;
+  stroke: rgba(255, 248, 230, 0.72);
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+
+.heart-lock-front {
+  transform-box: view-box;
+  transform-origin: 160px 156px;
+}
+
+.heart-depth {
+  fill: #25112e;
+  transform: translateY(14px);
+}
+
+.heart-bevel {
+  fill: #744780;
+  stroke: #2b1536;
+  stroke-width: 4;
+  transform: translateY(6px);
+}
+
+.heart-face {
+  fill: url(#heartMetal);
+  stroke: url(#heartEdge);
+  stroke-width: 3;
+}
+
+.heart-gloss {
+  fill: url(#heartGloss);
+  opacity: 0.78;
+}
+
+.lock-keyhole-rim {
+  fill: #d9b866;
+  opacity: 0.92;
+}
+
+.lock-keyhole {
+  fill: #382044;
+}
+
+.key-object {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  left: max(8px, calc(50% - var(--key-width) - var(--key-travel)));
+  width: var(--key-width);
+  height: auto;
+  overflow: visible;
+  filter: drop-shadow(0 12px 12px rgba(8, 4, 13, 0.32));
+  transform: translate3d(0, -50%, 24px);
+  transform-origin: 98% 50%;
+  transform-style: preserve-3d;
+}
+
+.key-shadow {
+  fill: #6b461c;
+  stroke: #6b461c;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 12;
+  transform: translateY(5px);
+}
+
+.key-metal {
+  fill: url(#keyMetal);
+  stroke: #f2d89e;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 5;
+}
+
+.key-hole {
+  fill: #725126;
+  stroke: #f4d893;
+  stroke-width: 2;
+}
+
+.heart-unlock-stage.is-unlocking .key-object {
+  animation: key-turn 1150ms cubic-bezier(0.215, 0.61, 0.355, 1) both;
+}
+
+.heart-unlock-stage.is-unlocking .lock-shackle {
+  animation: shackle-release 1150ms cubic-bezier(0.215, 0.61, 0.355, 1) both;
+}
+
+.heart-unlock-stage.is-unlocking .heart-lock-front {
+  animation: heart-wake 1150ms cubic-bezier(0.215, 0.61, 0.355, 1) both;
+}
+
+@keyframes key-turn {
+  0%, 12% { opacity: 1; transform: translate3d(0, -50%, 18px) rotateZ(0); }
+  38% { opacity: 1; transform: translate3d(var(--key-travel), -50%, 38px) rotateZ(0); }
+  53% { opacity: 1; transform: translate3d(var(--key-travel), -50%, 38px) rotateZ(28deg); }
+  65% { opacity: 1; transform: translate3d(var(--key-travel), -50%, 38px) rotateZ(0); }
+  84% { opacity: 1; transform: translate3d(calc(var(--key-travel) + 28px), -50%, 16px) rotateZ(0); }
+  100% { opacity: 0; transform: translate3d(calc(var(--key-travel) + 36px), -50%, 10px) rotateZ(0); }
+}
+
+@keyframes shackle-release {
+  0%, 49% { transform: translate(0, 0) rotate(0); }
+  74%, 100% { transform: translate(22px, -39px) rotate(25deg); }
+}
+
+@keyframes heart-wake {
+  0%, 62% { transform: translateZ(0) scale(1); }
+  78% { transform: translateZ(12px) scale(1.055); }
+  100% { transform: translateZ(8px) scale(1.025); }
+}
+
+.login-success-panel h2 {
+  margin: 0 0 0.5rem;
+}
+
+.login-popup.is-success {
+  width: min(100%, 420px);
+  max-width: min(420px, calc(100vw - 24px));
+  animation: login-success-enter 300ms cubic-bezier(0.215, 0.61, 0.355, 1) both;
+}
+
+.login-continue-link {
+  display: inline-block;
+  padding: 0.65rem 1.25rem;
+  border-radius: 8px;
+  background: #4a0e4e;
+  color: white;
+  font-weight: bold;
+  text-decoration: none;
+}
+
+@keyframes login-success-enter {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 em{
   color: #333;
 }
@@ -181,8 +478,56 @@ em{
   background: #393939;
 }
 
+.login-mode-toggle {
+  display: block;
+  margin: 0.75rem auto 0;
+  padding: 0.25rem;
+  background: transparent;
+  color: #6c3483;
+  font-size: 0.85rem;
+}
+
+.login-mode-toggle:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+
+.login-hint {
+  font-size: 0.9rem;
+  margin-bottom: 1rem;
+}
+
 .error-message {
   color: #e74c3c;
   margin-top: 10px;
+  display: block;
+}
+
+.error-message.hidden {
   display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pin-entry-container.is-error,
+  .login-success-panel,
+  .login-popup.is-success {
+    animation: none;
+  }
+
+  .heart-unlock-stage.is-unlocking .key-object {
+    animation: none;
+    opacity: 0;
+    transform: translate3d(calc(var(--key-travel) + 36px), -50%, 10px);
+  }
+
+  .heart-unlock-stage.is-unlocking .lock-shackle {
+    animation: none;
+    transform: translate(22px, -39px) rotate(25deg);
+  }
+
+  .heart-unlock-stage.is-unlocking .heart-lock-front {
+    animation: none;
+    filter: drop-shadow(0 0 18px rgba(234, 195, 239, 0.28));
+    transform: translateZ(8px) scale(1.025);
+  }
 }
