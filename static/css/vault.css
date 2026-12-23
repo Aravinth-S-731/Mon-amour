@@ -73,6 +73,7 @@ body {
 .day-card.released { background: #e4f3e7; border: 1px solid #a8d5b0; }
 .day-card.future { opacity: 0.4; cursor: not-allowed; }
 .day-card.missed { background: #ffd1d1; border: 1px solid #ff9999; }
+.day-card.penalty { background: #ffe8b8; border: 1px solid #d99a2b; }
 .day-card.today {
     background: #ffebf0;
     border: 2px solid #e89ab2;

@@ -2,7 +2,7 @@ from flask import Flask, render_template, request, redirect, url_for, session, f
 from datetime import datetime, timedelta
 from contextlib import closing
 from utils import send_notification_email
-from progress_manager import get_progress, set_progress, reset_progress, init_vault, open_vault_day, release_vault_day, record_penalty_usage, mark_penalty_completed, get_vault_unlock_settings, save_vault_unlock_settings
+from progress_manager import get_progress, set_progress, reset_progress, init_vault, open_vault_day, release_vault_day, record_penalty_usage, mark_penalty_completed, get_vault_unlock_settings, save_vault_unlock_settings, load_data, save_data
 from werkzeug.utils import secure_filename
 import hmac, re, os, json, sqlite3, time
 
@@ -127,6 +127,48 @@ def save_json(filepath, data):
 VAULT_NOTES = load_json(NOTES_FILE, {})
 
 
+def ensure_weekly_penalty_schedule(target_datetime, now):
+    """Creates and persists 2-3 random vault days for the current ISO week."""
+    data = load_data()
+    vault = data.setdefault("vault", {})
+    schedules = vault.setdefault("weekly_penalty_schedules", {})
+
+    week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    week_key = week_start.strftime("%Y-%m-%d")
+    if week_key not in schedules:
+        week_end = week_start + timedelta(days=6)
+        available_days = [
+            day_number
+            for day_number in range(1, 366)
+            if week_start.date() <= (target_datetime + timedelta(days=day_number - 1)).date() <= week_end.date()
+        ]
+        if available_days:
+            import random
+            desired_count = min(len(available_days), random.randint(2, 3))
+            schedules[week_key] = sorted(random.sample(available_days, desired_count))
+            save_data(data)
+
+    return schedules.get(week_key, [])
+
+
+def choose_penalty(penalties, penalty_usage):
+    """Chooses from unused penalties first, then least-used penalties."""
+    import random
+
+    unique_penalties = list(dict.fromkeys(penalties))
+    if not unique_penalties:
+        return None
+
+    by_penalty = penalty_usage.get("by_penalty", {})
+    unused = [penalty for penalty in unique_penalties if not by_penalty.get(penalty, 0)]
+    candidates = unused or [
+        penalty
+        for penalty in unique_penalties
+        if by_penalty.get(penalty, 0) == min(by_penalty.get(item, 0) for item in unique_penalties)
+    ]
+    return random.choice(candidates)
+
+
 def get_vault_unlock_state():
     settings = get_vault_unlock_settings()
     manually_unlocked = settings["unlocked"]
@@ -240,6 +282,7 @@ def vault():
         vault_data = init_vault()
 
     _, manually_unlocked, target_datetime, now = get_vault_unlock_state()
+    weekly_penalty_days = ensure_weekly_penalty_schedule(target_datetime, now)
     is_countdown = not manually_unlocked and now < target_datetime
 
     if is_countdown:
@@ -261,7 +304,8 @@ def vault():
             target_label="",
             current_day=current_day,
             opened_days=vault_data.get("opened_days", []),
-            released_days=vault_data.get("released_days", [])
+            released_days=vault_data.get("released_days", []),
+            weekly_penalty_days=weekly_penalty_days
         )
 
 @app.route('/api/open_note', methods=['POST'])
@@ -289,26 +333,34 @@ def open_note():
     current_day = (now - target_datetime).days + 1
     opened_days = vault_data.get("opened_days", [])
     released_days = vault_data.get("released_days", [])
+    weekly_penalty_days = ensure_weekly_penalty_schedule(target_datetime, now)
 
     if day_number > current_day:
         return {"status": "locked", "message": "No peeking! ⏳"}
     elif (
-        day_number < current_day
+        (day_number < current_day or day_number in weekly_penalty_days)
         and day_number not in opened_days
         and day_number not in released_days
     ):
-        import random
         penalties = load_json(PENALTIES_FILE, ["You owe me a hug."])
         existing_usage = vault_data.get("penalty_usage", {}).get("by_day", {}).get(str(day_number))
         if existing_usage:
             penalty_text = existing_usage["penalty"]
         else:
-            penalty_text = record_penalty_usage(day_number, random.choice(penalties))
+            penalty_text = choose_penalty(penalties, vault_data.get("penalty_usage", {}))
+            if penalty_text is None:
+                return {"status": "error", "message": "No penalties have been configured."}, 400
+            penalty_text = record_penalty_usage(day_number, penalty_text)
             existing_usage = {"penalty": penalty_text}
         return {
             "status": "penalty",
             "penalty_text": penalty_text,
-            "penalty_completed": bool(existing_usage.get("completed_at"))
+            "penalty_completed": bool(existing_usage.get("completed_at")),
+            "penalty_type": (
+                "scheduled"
+                if day_number in weekly_penalty_days
+                else "missed_day"
+            )
         }
     else:
         open_vault_day(day_number) 
@@ -342,7 +394,7 @@ def pay_penalty():
 
     vault_data = get_progress().get("vault", {})
     opened_days = vault_data.get("opened_days", [])
-    if day_number >= (now - target_datetime).days + 1 or day_number in opened_days:
+    if day_number > (now - target_datetime).days + 1 or day_number in opened_days:
         return {"status": "error", "message": "This day is not awaiting a penalty release."}, 400
 
     usage = vault_data.get("penalty_usage", {}).get("by_day", {}).get(str(day_number))
@@ -375,8 +427,10 @@ def admin_dashboard(token):
     vault_unlock_settings, manually_unlocked, target_datetime, now = get_vault_unlock_state()
     vault_is_unlocked = manually_unlocked or now >= target_datetime
     vault_data = progress.get("vault", {})
+    weekly_penalty_days = ensure_weekly_penalty_schedule(target_datetime, now) if vault_is_unlocked else []
     penalty_usage = vault_data.get("penalty_usage", {"by_day": {}, "by_penalty": {}})
     current_day = (now - target_datetime).days + 1 if vault_is_unlocked else 0
+    penalty_waiting_days = set(range(1, min(current_day, 366))) | set(weekly_penalty_days)
     missed_vault_days = [
         {
             "day": day,
@@ -385,10 +439,12 @@ def admin_dashboard(token):
                 penalty_usage.get("by_day", {}).get(str(day), {}).get("completed_at")
             )
         }
-        for day in range(1, min(current_day, 366))
+        for day in sorted(penalty_waiting_days)
         if (
             day not in vault_data.get("opened_days", [])
             and day not in vault_data.get("released_days", [])
+            and day <= current_day
+            and (day < current_day or day in weekly_penalty_days)
         )
     ]
     
@@ -486,8 +542,8 @@ def admin_update_api(token):
             return {"status": "error", "message": "The vault is still sealed."}, 400
 
         current_day = (now - target_datetime).days + 1
-        if day_number >= current_day:
-            return {"status": "error", "message": "Only missed days can be released."}, 400
+        if day_number > current_day:
+            return {"status": "error", "message": "Only available days can be released."}, 400
 
         usage = vault_data.get("penalty_usage", {}).get("by_day", {}).get(str(day_number))
         if not usage or not usage.get("completed_at"):

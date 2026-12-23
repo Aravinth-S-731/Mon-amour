@@ -63,6 +63,7 @@ const noteTitle = document.getElementById('note-title');
 const noteContent = document.getElementById('note-content');
 const penaltyTextElement = document.getElementById('penalty-text');
 const penaltyStatus = document.getElementById('penalty-status');
+const penaltyDescription = document.getElementById('penalty-description');
 const confirmPenaltyBtn = document.getElementById('confirm-penalty-btn');
 
 let currentPenaltyDay = null;
@@ -97,7 +98,12 @@ document.querySelectorAll('.day-card').forEach(card => {
             card.querySelector('.icon').innerText = "📖";
         } 
         else if (result.status === "penalty") {
-            triggerPenalty(day, result.penalty_text, result.penalty_completed);
+            triggerPenalty(
+                day,
+                result.penalty_text,
+                result.penalty_completed,
+                result.penalty_type
+            );
         }
     });
 });
@@ -110,9 +116,12 @@ function showNote(day, text) {
 }
 
 // Accepts the dynamic text from the server
-function triggerPenalty(day, serverPenaltyText, penaltyCompleted) {
+function triggerPenalty(day, serverPenaltyText, penaltyCompleted, penaltyType) {
     currentPenaltyDay = day;
-    currentPenaltyText = serverPenaltyText; 
+    currentPenaltyText = serverPenaltyText;
+    penaltyDescription.innerText = penaltyType === "scheduled"
+        ? "Scheduled weekly penalty: Complete it to unlock this day:"
+        : "Missed-day penalty: Complete it to unlock this day:";
     penaltyTextElement.innerText = currentPenaltyText;
     penaltyStatus.innerText = penaltyCompleted
         ? "Penalty confirmed. Waiting for Arvi to release this day."

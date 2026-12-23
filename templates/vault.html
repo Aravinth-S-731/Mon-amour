@@ -81,6 +81,8 @@
                     {% set status = "opened" %}
                 {% elif i in released_days %}
                     {% set status = "released" %}
+                {% elif i in weekly_penalty_days and i <= current_day %}
+                    {% set status = "penalty" %}
                 {% elif i == current_day %}
                     {% set status = "today" %}
                 {% elif i < current_day %}
@@ -92,6 +94,7 @@
                     <span class="icon">
                         {% if status == 'opened' %} 📖
                         {% elif status == 'released' %} 🔓
+                        {% elif status == 'penalty' %} 🎯
                         {% elif status == 'today' %} 💌
                         {% elif status == 'missed' %} ⚠️
                         {% else %} 🔒 {% endif %}
@@ -115,7 +118,7 @@
     <div id="penalty-popup" class="popup-overlay hidden">
         <div class="popup-box penalty-box">
             <h2>Uh oh... 🚨</h2>
-            <p>You missed a day! To unlock this note, you must pay the price:</p>
+            <p id="penalty-description">A vault penalty is due. Complete it to unlock this day:</p>
             <div id="penalty-text" class="penalty-text"></div>
             <p class="promise-text">Complete the penalty, then confirm it. The note stays locked until Arvi releases it.</p>
             <p id="penalty-status" class="promise-text" aria-live="polite"></p>
