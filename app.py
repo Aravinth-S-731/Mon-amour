@@ -132,9 +132,36 @@ def ensure_weekly_penalty_schedule(target_datetime, now):
     data = load_data()
     vault = data.setdefault("vault", {})
     schedules = vault.setdefault("weekly_penalty_schedules", {})
+    penalty_usage = vault.setdefault("penalty_usage", {"by_day": {}, "by_penalty": {}})
 
     week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
     week_key = week_start.strftime("%Y-%m-%d")
+    if vault.get("weekly_schedule_paused", False):
+        return []
+
+    current_day = (now - target_datetime).days + 1
+    carried_penalties = vault.setdefault("carried_weekly_penalties", [])
+    recycled_days = set(vault.setdefault("recycled_scheduled_penalty_days", []))
+    carried_changed = False
+    for scheduled_days in schedules.values():
+        for day_number in scheduled_days:
+            day_key = str(day_number)
+            if day_number >= current_day or day_number in recycled_days:
+                continue
+            usage = penalty_usage.get("by_day", {}).get(day_key, {})
+            penalty_text = usage.get("penalty")
+            if penalty_text and not usage.get("completed_at"):
+                usage_counts = penalty_usage.setdefault("by_penalty", {})
+                usage_counts[penalty_text] = max(0, usage_counts.get(penalty_text, 0) - 1)
+                if penalty_text not in carried_penalties:
+                    carried_penalties.append(penalty_text)
+                recycled_days.add(day_number)
+                carried_changed = True
+    if carried_changed:
+        vault["carried_weekly_penalties"] = carried_penalties
+        vault["recycled_scheduled_penalty_days"] = sorted(recycled_days)
+        save_data(data)
+
     if week_key not in schedules:
         week_end = week_start + timedelta(days=6)
         available_days = [
@@ -151,13 +178,17 @@ def ensure_weekly_penalty_schedule(target_datetime, now):
     return schedules.get(week_key, [])
 
 
-def choose_penalty(penalties, penalty_usage):
+def choose_penalty(penalties, penalty_usage, preferred=None):
     """Chooses from unused penalties first, then least-used penalties."""
     import random
 
     unique_penalties = list(dict.fromkeys(penalties))
     if not unique_penalties:
         return None
+
+    preferred = [penalty for penalty in (preferred or []) if penalty in unique_penalties]
+    if preferred:
+        return random.choice(preferred)
 
     by_penalty = penalty_usage.get("by_penalty", {})
     unused = [penalty for penalty in unique_penalties if not by_penalty.get(penalty, 0)]
@@ -334,6 +365,7 @@ def open_note():
     opened_days = vault_data.get("opened_days", [])
     released_days = vault_data.get("released_days", [])
     weekly_penalty_days = ensure_weekly_penalty_schedule(target_datetime, now)
+    vault_data = get_progress().get("vault", vault_data)
 
     if day_number > current_day:
         return {"status": "locked", "message": "No peeking! ⏳"}
@@ -347,10 +379,27 @@ def open_note():
         if existing_usage:
             penalty_text = existing_usage["penalty"]
         else:
-            penalty_text = choose_penalty(penalties, vault_data.get("penalty_usage", {}))
+            carried_penalties = (
+                vault_data.get("carried_weekly_penalties", [])
+                if day_number in weekly_penalty_days
+                else []
+            )
+            penalty_text = choose_penalty(
+                penalties,
+                vault_data.get("penalty_usage", {}),
+                preferred=carried_penalties
+            )
             if penalty_text is None:
                 return {"status": "error", "message": "No penalties have been configured."}, 400
             penalty_text = record_penalty_usage(day_number, penalty_text)
+            if day_number in weekly_penalty_days and penalty_text in carried_penalties:
+                carryover_data = load_data()
+                carryover_vault = carryover_data.get("vault", {})
+                remaining = carryover_vault.get("carried_weekly_penalties", [])
+                if penalty_text in remaining:
+                    remaining.remove(penalty_text)
+                    carryover_vault["carried_weekly_penalties"] = remaining
+                    save_data(carryover_data)
             existing_usage = {"penalty": penalty_text}
         return {
             "status": "penalty",
@@ -458,7 +507,8 @@ def admin_dashboard(token):
         vault_unlock_settings=vault_unlock_settings,
         vault_is_unlocked=vault_is_unlocked,
         penalty_usage=penalty_usage,
-        missed_vault_days=missed_vault_days
+        missed_vault_days=missed_vault_days,
+        weekly_schedule_paused=vault_data.get("weekly_schedule_paused", False)
     )
 
 @app.route('/admin/<token>/api/reset', methods=['POST'])
@@ -511,6 +561,14 @@ def admin_update_api(token):
                 return {"status": "error", "message": "The scheduled unlock must be in the future."}, 400
 
         save_vault_unlock_settings(unlocked, unlock_at)
+    elif update_type == "weekly_schedule_paused":
+        paused = req.get("paused")
+        if not isinstance(paused, bool):
+            return {"status": "error", "message": "Choose whether weekly penalties are paused."}, 400
+        data = load_data()
+        vault = data.setdefault("vault", {})
+        vault["weekly_schedule_paused"] = paused
+        save_data(data)
     elif update_type == "penalties":
         save_json(PENALTIES_FILE, req.get("data", []))
     elif update_type == "note":

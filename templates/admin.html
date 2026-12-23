@@ -261,6 +261,11 @@
         <h2>📝 Edit Penalties</h2>
         <textarea id="penalties-input">{{ penalties | tojson(indent=2) }}</textarea>
         <button onclick="savePenalties()">Save Penalties</button>
+        <h3>Weekly Scheduled Penalties</h3>
+        <p>Status: <strong>{{ "Paused" if weekly_schedule_paused else "Running" }}</strong></p>
+        <button onclick="setWeeklySchedulePaused({{ 'true' if not weekly_schedule_paused else 'false' }})">
+            {{ "Pause weekly schedule" if not weekly_schedule_paused else "Resume weekly schedule" }}
+        </button>
     </div>
 
     <!-- MISSED VAULT DAYS -->
@@ -547,6 +552,13 @@
             apiCall("update", { type: "penalties", data: data });
         } catch (e) {
             alert("Invalid JSON format! Make sure it looks like [\"Penalty 1\", \"Penalty 2\"]");
+        }
+    }
+
+    function setWeeklySchedulePaused(paused) {
+        const action = paused ? "pause" : "resume";
+        if (confirm(`Are you sure you want to ${action} weekly scheduled penalties?`)) {
+            apiCall("update", { type: "weekly_schedule_paused", paused: paused });
         }
     }
 
