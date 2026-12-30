@@ -104,7 +104,7 @@ document.querySelectorAll('.day-card').forEach(card => {
         }
 
         if (result.status === "success") {
-            showNote(day, result.note);
+            showNote(day, result.note, result.date_label);
             // Visually update the card
             card.classList.remove('today', 'missed');
             card.classList.add('opened');
@@ -118,9 +118,11 @@ document.querySelectorAll('.day-card').forEach(card => {
     });
 });
 
-function showNote(day, text) {
+function showNote(day, text, dateLabel) {
     closePopups();
-    noteTitle.innerText = `Day ${day} 💌`;
+    noteTitle.innerText = dateLabel
+        ? `Day ${day} · ${dateLabel} 💌`
+        : `Day ${day} 💌`;
     noteContent.innerText = text;
     notePopup.classList.remove('hidden');
 }

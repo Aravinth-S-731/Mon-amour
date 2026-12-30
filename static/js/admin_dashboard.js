@@ -100,6 +100,27 @@ function rejectDeferred(day, penaltyType) {
     apiCall('deferred/reject',{day,penalty_type:penaltyType});
 }
 
+function submitPastRelease() {
+    const day = Number(document.getElementById('past-release-day').value);
+    const penaltyType = document.getElementById('past-release-type').value;
+    const penaltyText = document.getElementById('past-release-text').value.trim();
+    const choice = document.getElementById('past-release-choice').value;
+    if (!Number.isInteger(day) || day < 1 || day > 365) {
+        alert("Enter a valid vault day.");
+        return;
+    }
+    if (!penaltyText) {
+        alert("Paste the exact penalty text.");
+        return;
+    }
+    apiCall('deferred/fix-past-release',{
+        day,
+        penalty_type:penaltyType,
+        penalty:penaltyText,
+        release_now:choice === "release"
+    });
+}
+
 function triggerReset(type) {
     const message = type === 'master'
         ? 'WIPE ALL PROGRESS?'

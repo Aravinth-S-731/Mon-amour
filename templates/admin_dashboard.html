@@ -158,11 +158,29 @@
         <section class="admin-section" data-section-view="deferred">
             <div class="panel wide">
                 <h2>Penalties to do later</h2>
+                <div class="past-release-form">
+                    <h3>Move a past released penalty to To do later</h3>
+                    <label>Vault day</label>
+                    <input id="past-release-day" type="number" min="1" max="365" placeholder="24">
+                    <label>Penalty type</label>
+                    <select id="past-release-type">
+                        <option value="missed_day">Missed day</option>
+                        <option value="scheduled">Scheduled</option>
+                    </select>
+                    <label>Exact penalty text</label>
+                    <textarea id="past-release-text" rows="3" placeholder="Paste the exact assigned penalty text"></textarea>
+                    <label>Day behavior</label>
+                    <select id="past-release-choice">
+                        <option value="release">Keep the vault day released</option>
+                        <option value="lock">Lock the vault day again</option>
+                    </select>
+                    <button class="primary small" onclick="submitPastRelease()">Move to To do later</button>
+                </div>
                 {% for item in deferred_penalties %}
                 <div class="deferred-admin-card">
                     <strong>Day {{ item.day }} — {{ item.penalty_type }}</strong>
                     <p>{{ item.penalty }}</p>
-                    <small>Deferred: {{ item.deferred_at[:10] }} · {{ "Release now" if item.release_now else "Keep locked" }}</small>
+                    <small>Deferred: {{ item.deferred_at[:10] }} · {{ "Release now" if item.release_now else "Keep locked" }}{% if item.past_release_fixed %} · Past release fixed{% endif %}</small>
                     <p>Status: {{ item.status }}</p>
                     {% if item.user_reported_completed_at %}
                         <small>User reported: {{ item.user_reported_completed_at[:10] }}</small>

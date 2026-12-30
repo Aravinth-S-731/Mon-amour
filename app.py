@@ -616,7 +616,14 @@ def open_note():
                 f"She opened her note for Day {day_number}:\n\n{note_content}"
             )
             
-        return {"status": "success", "note": note_content}
+        date_label = (
+            target_datetime + timedelta(days=day_number - 1)
+        ).strftime("%A, %B %d, %Y")
+        return {
+            "status": "success",
+            "note": note_content,
+            "date_label": date_label
+        }
 
 @app.route('/api/pay_penalty', methods=['POST'])
 def pay_penalty():
@@ -1066,6 +1073,73 @@ def admin_approve_deferred():
         if record:
             record["status"] = "approved"
             record["admin_decision_at"] = datetime.now().isoformat()
+        return progress_data
+    update_data(update)
+    return {"status": "success"}
+
+
+@app.route('/admin/api/deferred/fix-past-release', methods=['POST'])
+def admin_fix_past_release():
+    if not session.get("admin_authenticated"):
+        return {"status": "error"}, 401
+    req = request.get_json(silent=True) or {}
+    try:
+        day_number = int(req.get("day"))
+    except (TypeError, ValueError):
+        return {"status": "error", "message": "Invalid day"}, 400
+    penalty_type = req.get("penalty_type")
+    penalty_text = req.get("penalty")
+    release_now = req.get("release_now")
+    if day_number < 1 or day_number > 365:
+        return {"status": "error", "message": "Invalid day"}, 400
+    if penalty_type not in {"missed_day", "scheduled"}:
+        return {"status": "error", "message": "Invalid penalty type"}, 400
+    if not isinstance(release_now, bool):
+        return {"status": "error", "message": "Choose release now or keep locked."}, 400
+    progress = get_progress()
+    vault_data = progress.get("vault", {})
+    if day_number in vault_data.get("opened_days", []):
+        return {"status": "error", "message": "An opened day cannot be repaired this way."}, 400
+    if day_number not in vault_data.get("released_days", []):
+        return {"status": "error", "message": "This day was not released."}, 400
+    usage = vault_data.get("penalty_usage", {}).get("by_day", {}).get(str(day_number), {})
+    obligations = normalize_penalty_obligations(
+        usage,
+        day_number,
+        get_all_scheduled_days(progress)
+    )
+    obligation = next(
+        (
+            item
+            for item in obligations
+            if item.get("type") == penalty_type
+            and item.get("penalty") == penalty_text
+        ),
+        None
+    )
+    if not obligation:
+        return {"status": "error", "message": "The assigned penalty could not be verified."}, 400
+    key = f"{day_number}:{penalty_type}"
+    deferred_at = datetime.now().isoformat()
+
+    def update(progress_data):
+        vault = progress_data.setdefault("vault", {})
+        records = vault.setdefault("deferred_penalties", {})
+        records[key] = {
+            "day": day_number,
+            "penalty_type": penalty_type,
+            "penalty": penalty_text,
+            "deferred_at": deferred_at,
+            "release_now": release_now,
+            "status": "waiting_for_user",
+            "user_reported_completed_at": None,
+            "admin_decision_at": None,
+            "past_release_fixed": True
+        }
+        if not release_now:
+            released_days = vault.setdefault("released_days", [])
+            if day_number in released_days:
+                released_days.remove(day_number)
         return progress_data
     update_data(update)
     return {"status": "success"}
