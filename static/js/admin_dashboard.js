@@ -7,7 +7,8 @@ const sectionTitles = {
     schedule:['Weekly schedule','View current-week scheduled days.'],
     usage:['Penalty usage tracker','Review assignments by penalty and by vault day.'],
     journey:['Journey progress','Review the proposal journey position.'],
-    resets:['Danger zone','Reset vault progress or wipe all progress.']
+    resets:['Danger zone','Reset vault progress or wipe all progress.'],
+    deferred:['Penalties to do later','Review private penalties deferred for later completion.']
 };
 
 function showSection(section) {
@@ -29,6 +30,16 @@ function showSection(section) {
     document.getElementById('mobile-more').classList.remove('active');
     if (section === 'notes') renderNotes();
 }
+
+document.querySelectorAll('.deferred-trigger').forEach(button =>
+    button.addEventListener('click', () =>
+        deferVaultPenalty(
+            Number(button.dataset.day),
+            button.dataset.type,
+            button.dataset.text
+        )
+    )
+);
 
 document.querySelectorAll('[data-section]').forEach(item =>
     item.addEventListener('click', () => showSection(item.dataset.section))
@@ -65,6 +76,28 @@ async function apiCall(endpoint,payload) {
 
 function releaseVaultDay(day) {
     if (confirm(`Release Day ${day} now?`)) apiCall('update',{type:'release_vault_day',day});
+}
+
+function deferVaultPenalty(day, penaltyType, penaltyText) {
+    const choice = prompt(
+        "Type RELEASE to release the vault day now and do the penalty later,\n"
+        + "or LOCK to keep the vault day locked until the penalty is completed."
+    );
+    if (!choice) return;
+    const normalized = choice.trim().toLowerCase();
+    if (!["release", "lock"].includes(normalized)) {
+        alert("Type RELEASE or LOCK.");
+        return;
+    }
+    apiCall('defer',{day,penalty_type:penaltyType,penalty:penaltyText,release_now:normalized === "release"});
+}
+
+function approveDeferred(day, penaltyType) {
+    apiCall('deferred/approve',{day,penalty_type:penaltyType});
+}
+
+function rejectDeferred(day, penaltyType) {
+    apiCall('deferred/reject',{day,penalty_type:penaltyType});
 }
 
 function triggerReset(type) {
@@ -111,12 +144,20 @@ function renderNotes() {
         const card = document.createElement('div');
         card.className = 'note-card';
         card.innerHTML = `<h3>Day ${day}</h3><textarea data-day="${day}">${String(vaultNotes[day] || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}</textarea>`;
-        card.querySelector('textarea').addEventListener('input', event =>
-            vaultNotes[day] = event.target.value
-        );
+        const textarea = card.querySelector('textarea');
+        textarea.addEventListener('input', event => {
+            vaultNotes[day] = event.target.value;
+            autoGrowTextarea(event.target);
+        });
         list.appendChild(card);
+        autoGrowTextarea(textarea);
     });
     if (!matching.length) list.innerHTML = '<p>No notes match.</p>';
+}
+
+function autoGrowTextarea(textarea) {
+    textarea.style.height = '0px';
+    textarea.style.height = `${textarea.scrollHeight}px`;
 }
 
 document.getElementById('note-search').addEventListener('input', event => {

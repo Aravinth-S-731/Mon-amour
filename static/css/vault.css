@@ -44,32 +44,6 @@ body {
     display: none !important;
 }
 
-.schedule-panel {
-    width: min(900px, 100%);
-    margin: -1rem auto 2rem;
-    padding: 1.25rem 1.5rem;
-    border-radius: 16px;
-    background: rgba(255, 255, 255, 0.72);
-    box-shadow: 0 4px 14px rgba(74, 43, 109, 0.1);
-    text-align: center;
-    box-sizing: border-box;
-}
-
-.schedule-panel h2 {
-    margin-top: 0;
-    color: #8e3b82;
-}
-
-.schedule-panel div {
-    margin: 0.45rem 0;
-}
-
-.schedule-note {
-    margin-bottom: 0;
-    font-size: 0.85rem;
-    opacity: 0.75;
-}
-
 /* ==========================================
    THE 365 DAY GRID
    ========================================== */
@@ -146,6 +120,16 @@ body {
     box-sizing: border-box;
 }
 
+.penalty-box {
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-gutter: stable;
+}
+
+.penalty-box #penalty-list {
+    overflow: visible;
+}
+
 .note-text { font-family: 'Lily Script One', cursive; font-size: 1.3rem; color: #6c2a5f; margin: 2rem 0; }
 .penalty-text { font-weight: bold; color: #d95d63; font-size: 1.1rem; margin: 1.5rem 0; padding: 1rem; background: #fff0f0; border-radius: 8px; }
 .penalty-row {
@@ -154,6 +138,8 @@ body {
     border-radius: 12px;
     background: #faf4fc;
     border: 1px solid #eadcf2;
+    overflow: hidden;
+    box-sizing: border-box;
 }
 .penalty-row .penalty-text {
     margin: 0.75rem 0;

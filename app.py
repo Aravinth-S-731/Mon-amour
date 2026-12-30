@@ -340,6 +340,11 @@ def get_all_scheduled_days(data):
     }
 
 
+def get_deferred_penalties(data=None):
+    data = data or load_data()
+    return data.get("vault", {}).get("deferred_penalties", {})
+
+
 def ensure_day_penalty_obligations(day_number, required_types, current_day, weekly_penalty_days, carried_penalties):
     """Adds every missing typed obligation for a vault day."""
     data = load_data()
@@ -487,7 +492,13 @@ def verify_code():
 def dashboard():
     if not session.get("authenticated"):
         return redirect(url_for("index"))
-    return render_template("dashboard.html")
+    deferred = get_deferred_penalties()
+    deferred_list = [
+        item
+        for item in deferred.values()
+        if isinstance(item, dict)
+    ]
+    return render_template("dashboard.html", deferred_penalties=deferred_list)
 
 
 # --- THE VAULT LOGIC ---
@@ -518,22 +529,6 @@ def vault():
     else:
         days_passed = (now - target_datetime).days
         current_day = days_passed + 1
-        week_start = (now - timedelta(days=now.weekday())).replace(
-            hour=0,
-            minute=0,
-            second=0,
-            microsecond=0
-        )
-        week_end = week_start + timedelta(days=6)
-        scheduled_week_days = [
-            {
-                "day": day_number,
-                "date_label": (
-                    target_datetime + timedelta(days=day_number - 1)
-                ).strftime("%A, %B %d, %Y")
-            }
-            for day_number in weekly_penalty_days
-        ]
         return render_template(
             "vault.html",
             is_countdown=False,
@@ -542,11 +537,7 @@ def vault():
             current_day=current_day,
             opened_days=vault_data.get("opened_days", []),
             released_days=vault_data.get("released_days", []),
-            weekly_penalty_days=weekly_penalty_days,
-            scheduled_week_label=(
-                f"{week_start.strftime('%B %d')} – {week_end.strftime('%B %d, %Y')}"
-            ),
-            scheduled_week_days=scheduled_week_days
+            weekly_penalty_days=weekly_penalty_days
         )
 
 @app.route('/api/open_note', methods=['POST'])
@@ -711,6 +702,46 @@ def pay_penalty():
         )
     }
 
+
+@app.route('/api/defer_penalty_completed', methods=['POST'])
+def defer_penalty_completed():
+    if not session.get("authenticated"):
+        return {"status": "error"}, 401
+    data = request.get_json(silent=True) or {}
+    try:
+        day_number = int(data.get("day"))
+    except (TypeError, ValueError):
+        return {"status": "error", "message": "Invalid day"}, 400
+    penalty_type = data.get("penalty_type")
+    penalty_text = data.get("penalty")
+    key = f"{day_number}:{penalty_type}"
+    deferred = get_deferred_penalties()
+    item = deferred.get(key)
+    if (
+        not item
+        or item.get("penalty") != penalty_text
+        or item.get("status") == "approved"
+        or item.get("status") == "waiting_admin"
+    ):
+        return {"status": "error", "message": "Deferred penalty could not be verified."}, 400
+    now_iso = datetime.now().isoformat()
+
+    def update(progress_data):
+        vault = progress_data.setdefault("vault", {})
+        records = vault.setdefault("deferred_penalties", {})
+        record = records.get(key)
+        if not record:
+            return progress_data
+        record["user_reported_completed_at"] = now_iso
+        record["status"] = "waiting_admin"
+        record["admin_decision_at"] = None
+        return progress_data
+    update_data(update)
+    return {
+        "status": "pending_admin",
+        "message": "Completion reported. Arvi must approve it."
+    }
+
 # --- ADMIN DASHBOARD ---
 
 @app.route('/admin')
@@ -785,6 +816,16 @@ def admin_dashboard():
         }
         for day_number in weekly_penalty_days
     ]
+    week_calendar_days = []
+    for offset in range(7):
+        date = week_start.date() + timedelta(days=offset)
+        day_number = (date - target_datetime.date()).days + 1
+        week_calendar_days.append({
+            "weekday": date.strftime("%A"),
+            "date_label": date.strftime("%B %d"),
+            "day": day_number if day_number >= 1 else None,
+            "scheduled": day_number in weekly_penalty_days
+        })
     return render_template(
         'admin_dashboard.html',
         vault_notes=vault_notes,
@@ -798,7 +839,13 @@ def admin_dashboard():
         scheduled_week_label=(
             f"{week_start.strftime('%B %d')} – {week_end.strftime('%B %d, %Y')}"
         ),
-        scheduled_week_days=scheduled_week_days
+        scheduled_week_days=scheduled_week_days,
+        week_calendar_days=week_calendar_days,
+        deferred_penalties=sorted(
+            get_deferred_penalties().values(),
+            key=lambda item: item.get("deferred_at", ""),
+            reverse=True
+        )
     )
 
 
@@ -895,6 +942,158 @@ def admin_reset_api():
     else:
         return {"status": "error", "message": "Unknown reset type."}, 400
 
+    return {"status": "success"}
+
+
+@app.route('/admin/api/defer', methods=['POST'])
+def admin_defer_penalty():
+    if not session.get("admin_authenticated"):
+        return {"status": "error"}, 401
+    req = request.get_json(silent=True) or {}
+    try:
+        day_number = int(req.get("day"))
+    except (TypeError, ValueError):
+        return {"status": "error", "message": "Invalid day"}, 400
+    if day_number < 1 or day_number > 365:
+        return {"status": "error", "message": "Invalid day"}, 400
+    _, _, target_datetime, now = get_vault_unlock_state()
+    current_day = (now - target_datetime).days + 1
+    if day_number > current_day:
+        return {"status": "error", "message": "Only available days can be deferred."}, 400
+    vault_data = get_progress().get("vault", {})
+    if (
+        day_number in vault_data.get("opened_days", [])
+        or day_number in vault_data.get("released_days", [])
+    ):
+        return {"status": "error", "message": "This day is already open or released."}, 400
+    penalty_type = req.get("penalty_type")
+    penalty_text = req.get("penalty")
+    release_now = req.get("release_now")
+    if penalty_type not in {"missed_day", "scheduled"}:
+        return {"status": "error", "message": "Invalid penalty type"}, 400
+    if not isinstance(release_now, bool):
+        return {"status": "error", "message": "Choose release now or keep locked."}, 400
+    key = f"{day_number}:{penalty_type}"
+    progress = get_progress()
+    usage = progress.get("vault", {}).get("penalty_usage", {}).get("by_day", {}).get(str(day_number), {})
+    obligations = normalize_penalty_obligations(
+        usage,
+        day_number,
+        get_all_scheduled_days(progress)
+    )
+    obligation = next(
+        (
+            item
+            for item in obligations
+            if item.get("type") == penalty_type
+            and item.get("penalty") == penalty_text
+        ),
+        None
+    )
+    if not obligation or obligation.get("completed_at"):
+        return {"status": "error", "message": "This penalty cannot be deferred."}, 400
+    deferred_at = datetime.now().isoformat()
+
+    def update(progress_data):
+        vault = progress_data.setdefault("vault", {})
+        records = vault.setdefault("deferred_penalties", {})
+        records[key] = {
+            "day": day_number,
+            "penalty_type": penalty_type,
+            "penalty": penalty_text,
+            "deferred_at": deferred_at,
+            "release_now": release_now,
+            "status": "waiting_for_user",
+            "user_reported_completed_at": None,
+            "admin_decision_at": None
+        }
+        return progress_data
+    update_data(update)
+    if release_now:
+        release_vault_day(day_number)
+    return {"status": "success"}
+
+
+@app.route('/admin/api/deferred/approve', methods=['POST'])
+def admin_approve_deferred():
+    if not session.get("admin_authenticated"):
+        return {"status": "error"}, 401
+    req = request.get_json(silent=True) or {}
+    try:
+        day_number = int(req.get("day"))
+    except (TypeError, ValueError):
+        return {"status": "error", "message": "Invalid day"}, 400
+    penalty_type = req.get("penalty_type")
+    key = f"{day_number}:{penalty_type}"
+    deferred = get_deferred_penalties()
+    item = deferred.get(key)
+    if not item or not item.get("user_reported_completed_at"):
+        return {"status": "error", "message": "The user has not reported completion."}, 400
+    if not mark_penalty_completed(day_number, penalty_type, item.get("penalty")):
+        return {"status": "error", "message": "Completion could not be recorded."}, 400
+    if not item.get("release_now"):
+        _, _, target_datetime, now = get_vault_unlock_state()
+        current_day = (now - target_datetime).days + 1
+        weekly_penalty_days = ensure_weekly_penalty_schedule(target_datetime, now)
+        required_types = []
+        if day_number < current_day:
+            required_types.append("missed_day")
+        if day_number in weekly_penalty_days:
+            required_types.append("scheduled")
+        usage = (
+            get_progress()
+            .get("vault", {})
+            .get("penalty_usage", {})
+            .get("by_day", {})
+            .get(str(day_number), {})
+        )
+        obligations = normalize_penalty_obligations(
+            usage,
+            day_number,
+            get_all_scheduled_days(get_progress())
+        )
+        completed_types = {
+            obligation.get("type")
+            for obligation in obligations
+            if obligation.get("completed_at")
+        }
+        if set(required_types).issubset(completed_types):
+            release_vault_day(day_number)
+
+    def update(progress_data):
+        records = progress_data.setdefault("vault", {}).setdefault("deferred_penalties", {})
+        record = records.get(key)
+        if record:
+            record["status"] = "approved"
+            record["admin_decision_at"] = datetime.now().isoformat()
+        return progress_data
+    update_data(update)
+    return {"status": "success"}
+
+
+@app.route('/admin/api/deferred/reject', methods=['POST'])
+def admin_reject_deferred():
+    if not session.get("admin_authenticated"):
+        return {"status": "error"}, 401
+    req = request.get_json(silent=True) or {}
+    try:
+        day_number = int(req.get("day"))
+    except (TypeError, ValueError):
+        return {"status": "error", "message": "Invalid day"}, 400
+    key = f"{day_number}:{req.get('penalty_type')}"
+    deferred = get_deferred_penalties()
+    if not deferred.get(key):
+        return {"status": "error", "message": "Deferred penalty not found."}, 400
+
+    def update(progress_data):
+        record = progress_data.setdefault("vault", {}).setdefault(
+            "deferred_penalties", {}
+        ).get(key)
+        if record:
+            record["status"] = "rejected"
+            record["admin_decision_at"] = datetime.now().isoformat()
+        return progress_data
+    update_data(update)
     return {"status": "success"}
 
 @app.route('/admin/api/update', methods=['POST'])

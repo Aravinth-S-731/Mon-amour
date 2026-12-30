@@ -22,6 +22,7 @@
         <button class="nav-item" data-section="usage">▥ Usage tracker</button>
         <div class="nav-section">System</div>
         <button class="nav-item" data-section="journey">↻ Journey progress</button>
+        <button class="nav-item" data-section="deferred">◷ To do later</button>
         <button class="nav-item" data-section="resets">⚠ Resets</button>
         <a class="nav-item logout" href="{{ url_for('admin_logout') }}">↪ Logout</a>
     </aside>
@@ -74,7 +75,7 @@
                         <thead><tr><th>Day</th><th>Obligations</th><th>Status</th><th>Action</th></tr></thead>
                         <tbody>
                         {% for missed_day in missed_vault_days %}
-                        <tr><td>Day {{ missed_day.day }}</td><td>{% for obligation in missed_day.penalties %}<div>{{ obligation.type }}: {{ obligation.penalty }} — {{ "Confirmed" if obligation.type in missed_day.completed_types else "Waiting" }}</div>{% endfor %}</td><td>{{ "All confirmed" if missed_day.penalties_completed else "Waiting" }}</td><td><button class="mini-button" onclick="releaseVaultDay({{ missed_day.day }})" {% if not missed_day.penalties_completed %}disabled{% endif %}>Release</button></td></tr>
+                        <tr><td>Day {{ missed_day.day }}</td><td>{% for obligation in missed_day.penalties %}<div>{{ obligation.type }}: {{ obligation.penalty }} — {{ "Confirmed" if obligation.type in missed_day.completed_types else "Waiting" }}{% if obligation.type not in missed_day.completed_types %}<button class="mini-button deferred-trigger" data-day="{{ missed_day.day }}" data-type="{{ obligation.type }}" data-text="{{ obligation.penalty }}">To be done later</button>{% endif %}</div>{% endfor %}</td><td>{{ "All confirmed" if missed_day.penalties_completed else "Waiting" }}</td><td><button class="mini-button" onclick="releaseVaultDay({{ missed_day.day }})" {% if not missed_day.penalties_completed %}disabled{% endif %}>Release</button></td></tr>
                         {% else %}<tr><td colspan="4">No approvals waiting.</td></tr>{% endfor %}
                         </tbody>
                     </table>
@@ -107,7 +108,23 @@
             <div class="panel wide">
                 <h2>Weekly schedule</h2>
                 <p>{{ scheduled_week_label }}</p>
-                {% for scheduled_day in scheduled_week_days %}<div><strong>Day {{ scheduled_day.day }}</strong> — {{ scheduled_day.date_label }}</div>{% else %}<p>No scheduled penalties this week.</p>{% endfor %}
+                <div class="week-calendar">
+                    {% for calendar_day in week_calendar_days %}
+                    <div class="calendar-day {% if calendar_day.scheduled %}scheduled{% endif %}">
+                        <strong>{{ calendar_day.weekday }}</strong>
+                        <span>{{ calendar_day.date_label }}</span>
+                        {% if calendar_day.scheduled %}
+                            <b>Day {{ calendar_day.day }}</b>
+                            <small>Scheduled penalty</small>
+                        {% elif calendar_day.day %}
+                            <b>Day {{ calendar_day.day }}</b>
+                            <small>No scheduled penalty</small>
+                        {% else %}
+                            <small>Before vault start</small>
+                        {% endif %}
+                    </div>
+                    {% endfor %}
+                </div>
                 <p>Future weeks appear when that week begins.</p>
             </div>
         </section>
@@ -137,6 +154,32 @@
                 <button class="danger" onclick="triggerReset('master')">Master reset</button>
             </div>
         </section>
+
+        <section class="admin-section" data-section-view="deferred">
+            <div class="panel wide">
+                <h2>Penalties to do later</h2>
+                {% for item in deferred_penalties %}
+                <div class="deferred-admin-card">
+                    <strong>Day {{ item.day }} — {{ item.penalty_type }}</strong>
+                    <p>{{ item.penalty }}</p>
+                    <small>Deferred: {{ item.deferred_at[:10] }} · {{ "Release now" if item.release_now else "Keep locked" }}</small>
+                    <p>Status: {{ item.status }}</p>
+                    {% if item.user_reported_completed_at %}
+                        <small>User reported: {{ item.user_reported_completed_at[:10] }}</small>
+                    {% endif %}
+                    {% if item.admin_decision_at %}
+                        <small>Admin decided: {{ item.admin_decision_at[:10] }}</small>
+                    {% endif %}
+                    {% if item.status == "waiting_admin" %}
+                        <button class="mini-button" onclick="approveDeferred({{ item.day }}, '{{ item.penalty_type }}')">Approve completion</button>
+                        <button class="danger" onclick="rejectDeferred({{ item.day }}, '{{ item.penalty_type }}')">Ask again</button>
+                    {% endif %}
+                </div>
+                {% else %}
+                <p>No deferred penalties.</p>
+                {% endfor %}
+            </div>
+        </section>
     </main>
 
     <nav class="mobile-bottom-nav">
@@ -146,7 +189,7 @@
         <button class="mobile-nav-button" data-mobile-nav="more"><span>•••</span>More</button>
     </nav>
     <div class="mobile-more" id="mobile-more">
-        <div class="panel"><h2>More tools</h2><button data-section="penalties">Penalty library</button><button data-section="schedule">Weekly schedule</button><button data-section="usage">Usage tracker</button><button data-section="journey">Journey progress</button><button data-section="resets">Danger zone</button><a href="{{ url_for('admin_logout') }}">Logout</a></div>
+        <div class="panel"><h2>More tools</h2><button data-section="deferred">Penalties to do later</button><button data-section="penalties">Penalty library</button><button data-section="schedule">Weekly schedule</button><button data-section="usage">Usage tracker</button><button data-section="journey">Journey progress</button><button data-section="resets">Danger zone</button><a href="{{ url_for('admin_logout') }}">Logout</a></div>
     </div>
 </div>
 <script>

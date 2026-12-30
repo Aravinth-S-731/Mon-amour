@@ -46,6 +46,32 @@ body {
     padding: 1rem;
 }
 
+.deferred-section {
+    max-width: 900px;
+    margin: 2rem auto;
+}
+
+.deferred-card {
+    margin: 0.75rem 0;
+    padding: 1rem;
+    border-radius: 12px;
+    background: rgba(255,255,255,.75);
+    border: 1px solid #dfcfe8;
+}
+
+.deferred-card p {
+    margin: 0.5rem 0;
+}
+
+.deferred-card small {
+    color: #715d78;
+}
+
+.deferred-status {
+    color: #6f4b80;
+    font-weight: bold;
+}
+
 /* 🎴 The Cards */
 .card {
     background: rgba(255, 255, 255, 0.85);
