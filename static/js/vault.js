@@ -61,13 +61,13 @@ const notePopup = document.getElementById('note-popup');
 const penaltyPopup = document.getElementById('penalty-popup');
 const noteTitle = document.getElementById('note-title');
 const noteContent = document.getElementById('note-content');
-const penaltyTextElement = document.getElementById('penalty-text');
+const penaltyListElement = document.getElementById('penalty-list');
 const penaltyStatus = document.getElementById('penalty-status');
 const penaltyDescription = document.getElementById('penalty-description');
-const confirmPenaltyBtn = document.getElementById('confirm-penalty-btn');
+const penaltyPromise = document.getElementById('penalty-promise');
+const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
 
 let currentPenaltyDay = null;
-let currentPenaltyText = "";
 
 document.querySelectorAll('.day-card').forEach(card => {
     card.addEventListener('click', async () => {
@@ -84,11 +84,24 @@ document.querySelectorAll('.day-card').forEach(card => {
         // Call the backend API
         const response = await fetch('/api/open_note', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': csrfToken
+            },
             body: JSON.stringify({ day: day })
         });
         
-        const result = await response.json();
+        let result;
+        try {
+            result = await response.json();
+        } catch {
+            showApiError(
+                response.redirected || response.status === 401
+                    ? "Your login session expired. Please log in again."
+                    : "Unable to read the server response."
+            );
+            return;
+        }
 
         if (result.status === "success") {
             showNote(day, result.note);
@@ -98,12 +111,9 @@ document.querySelectorAll('.day-card').forEach(card => {
             card.querySelector('.icon').innerText = "📖";
         } 
         else if (result.status === "penalty") {
-            triggerPenalty(
-                day,
-                result.penalty_text,
-                result.penalty_completed,
-                result.penalty_type
-            );
+            triggerPenalty(day, result.penalties);
+        } else {
+            showApiError(result.message || "Unable to open this day.");
         }
     });
 });
@@ -116,44 +126,121 @@ function showNote(day, text) {
 }
 
 // Accepts the dynamic text from the server
-function triggerPenalty(day, serverPenaltyText, penaltyCompleted, penaltyType) {
+function triggerPenalty(day, penalties) {
     currentPenaltyDay = day;
-    currentPenaltyText = serverPenaltyText;
-    penaltyDescription.innerText = penaltyType === "scheduled"
-        ? "Scheduled weekly penalty: Complete it to unlock this day:"
-        : "Missed-day penalty: Complete it to unlock this day:";
-    penaltyTextElement.innerText = currentPenaltyText;
-    penaltyStatus.innerText = penaltyCompleted
-        ? "Penalty confirmed. Waiting for Arvi to release this day."
-        : "";
-    confirmPenaltyBtn.disabled = penaltyCompleted;
-    confirmPenaltyBtn.innerText = penaltyCompleted
-        ? "Waiting for release..."
-        : "I completed this penalty";
+    penaltyDescription.innerText = penalties.length > 1
+        ? "This day has both a missed-day penalty and a scheduled weekly penalty:"
+        : "Complete this penalty to unlock this day:";
+    penaltyPromise.innerText = penalties.length > 1
+        ? "Complete both penalties, then confirm each one. The note stays locked until Arvi releases it."
+        : "Complete the penalty, then confirm it. The note stays locked until Arvi releases it.";
+    penaltyPromise.classList.remove('hidden');
+    penaltyListElement.innerHTML = "";
+    penalties.forEach(obligation => {
+        const row = document.createElement('div');
+        row.className = 'penalty-row';
+        const label = obligation.type === "scheduled"
+            ? "Scheduled weekly penalty"
+            : "Missed-day penalty";
+        row.innerHTML = `
+            <p><strong>${label}</strong></p>
+            <div class="penalty-text">${escapeHtml(obligation.penalty)}</div>
+            <button class="accept-btn" data-type="${obligation.type}" data-text="${escapeHtml(obligation.penalty)}">
+                ${obligation.completed ? "Waiting for release..." : "I completed this penalty"}
+            </button>
+            <p class="promise-text penalty-row-status" aria-live="polite"></p>
+        `;
+        const button = row.querySelector('button');
+        button.disabled = obligation.completed;
+        const rowStatus = row.querySelector('.penalty-row-status');
+        rowStatus.innerText = obligation.completed
+            ? "Penalty confirmed. Waiting for Arvi to release this day."
+            : "";
+        button.addEventListener('click', () => payPenalty(
+            obligation.type,
+            obligation.penalty,
+            button,
+            row.querySelector('.penalty-row-status')
+        ));
+        penaltyListElement.appendChild(row);
+    });
+    penaltyStatus.innerText = "";
     penaltyPopup.classList.remove('hidden');
 }
 
-confirmPenaltyBtn.addEventListener('click', async () => {
-    confirmPenaltyBtn.disabled = true;
-    confirmPenaltyBtn.innerText = "Recording... ⏳";
+function escapeHtml(text) {
+    const element = document.createElement('div');
+    element.innerText = text;
+    return element.innerHTML;
+}
+
+function showApiError(message) {
+    currentPenaltyDay = null;
+    penaltyDescription.innerText = "Unable to open this day";
+    penaltyListElement.innerHTML = "";
+    penaltyPromise.classList.add('hidden');
+    penaltyStatus.innerText = message;
+    penaltyPopup.classList.remove('hidden');
+}
+
+async function payPenalty(penaltyType, penaltyText, button, statusElement) {
+    button.disabled = true;
+    button.innerText = "Recording... ⏳";
     
-    const response = await fetch('/api/pay_penalty', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ day: currentPenaltyDay, penalty: currentPenaltyText })
-    });
-    
-    const result = await response.json();
+    let response;
+    let result;
+    try {
+        response = await fetch('/api/pay_penalty', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': csrfToken
+            },
+            body: JSON.stringify({
+                day: currentPenaltyDay,
+                penalty: penaltyText,
+                penalty_type: penaltyType
+            })
+        });
+        result = await response.json();
+    } catch {
+        statusElement.innerText = "Unable to contact the server. Please try again.";
+        button.disabled = false;
+        button.innerText = "I completed this penalty";
+        return;
+    }
     
     if (result.status === "pending_approval") {
-        penaltyStatus.innerText = result.message;
-        confirmPenaltyBtn.innerText = "Waiting for release...";
+        penaltyStatus.innerText = result.message || "";
+        const openResponse = await fetch('/api/open_note', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': csrfToken
+            },
+            body: JSON.stringify({ day: currentPenaltyDay })
+        });
+        let openResult;
+        try {
+            openResult = await openResponse.json();
+        } catch {
+            statusElement.innerText = "Penalty confirmed, but the updated status could not be loaded.";
+            button.innerText = "Waiting for release...";
+            return;
+        }
+        if (openResult.status === "penalty") {
+            triggerPenalty(currentPenaltyDay, openResult.penalties);
+            penaltyStatus.innerText = result.message || "";
+        } else {
+            statusElement.innerText = "Penalty confirmed, but the updated status could not be loaded.";
+            button.innerText = "Waiting for release...";
+        }
     } else {
-        penaltyStatus.innerText = result.message || "Unable to record the penalty.";
-        confirmPenaltyBtn.disabled = false;
-        confirmPenaltyBtn.innerText = "I completed this penalty";
+        statusElement.innerText = result.message || "Unable to record the penalty.";
+        button.disabled = false;
+        button.innerText = "I completed this penalty";
     }
-});
+}
 
 function closePopups() {
     if(notePopup) notePopup.classList.add('hidden');

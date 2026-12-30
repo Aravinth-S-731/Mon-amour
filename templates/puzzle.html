@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>Just One Little Puzzle 🧩</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/puzzle.css') }}" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><text y='90' font-size='90'>🧩</text></svg>">

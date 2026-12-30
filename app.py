@@ -1,13 +1,15 @@
 from flask import Flask, render_template, request, redirect, url_for, session, flash
+from flask_wtf.csrf import CSRFProtect
 from datetime import datetime, timedelta
 from contextlib import closing
 from utils import send_notification_email
-from progress_manager import get_progress, set_progress, reset_progress, init_vault, open_vault_day, release_vault_day, record_penalty_usage, mark_penalty_completed, get_vault_unlock_settings, save_vault_unlock_settings, load_data, save_data
+from progress_manager import get_progress, set_progress, reset_progress, init_vault, open_vault_day, release_vault_day, record_penalty_usage, mark_penalty_completed, get_vault_unlock_settings, save_vault_unlock_settings, load_data, save_data, update_data
 from werkzeug.utils import secure_filename
 import hmac, re, os, json, sqlite3, time
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "dev-secret-please-change")
+csrf = CSRFProtect(app)
 LOGIN_PIN = os.getenv("LOGIN_PIN", "").strip()
 if LOGIN_PIN and not re.fullmatch(r"[0-9]{6}", LOGIN_PIN):
     raise RuntimeError("LOGIN_PIN must contain exactly 6 digits.")
@@ -127,55 +129,88 @@ def save_json(filepath, data):
 VAULT_NOTES = load_json(NOTES_FILE, {})
 
 
+def get_vault_note(day_number):
+    notes = load_json(NOTES_FILE, {})
+    return notes.get(str(day_number), "I love you. 💜")
+
+
 def ensure_weekly_penalty_schedule(target_datetime, now):
     """Creates and persists 2-3 random vault days for the current ISO week."""
-    data = load_data()
-    vault = data.setdefault("vault", {})
-    schedules = vault.setdefault("weekly_penalty_schedules", {})
-    penalty_usage = vault.setdefault("penalty_usage", {"by_day": {}, "by_penalty": {}})
+    paused = False
+    def update(data):
+        nonlocal paused
+        vault = data.setdefault("vault", {})
+        schedules = vault.setdefault("weekly_penalty_schedules", {})
+        penalty_usage = vault.setdefault("penalty_usage", {"by_day": {}, "by_penalty": {}})
+        week_start = (now - timedelta(days=now.weekday())).replace(
+            hour=0,
+            minute=0,
+            second=0,
+            microsecond=0
+        )
+        week_key = week_start.strftime("%Y-%m-%d")
+        paused = vault.get("weekly_schedule_paused", False)
+        if paused:
+            return data
 
-    week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
-    week_key = week_start.strftime("%Y-%m-%d")
-    if vault.get("weekly_schedule_paused", False):
-        return []
-
-    current_day = (now - target_datetime).days + 1
-    carried_penalties = vault.setdefault("carried_weekly_penalties", [])
-    recycled_days = set(vault.setdefault("recycled_scheduled_penalty_days", []))
-    carried_changed = False
-    for scheduled_days in schedules.values():
-        for day_number in scheduled_days:
-            day_key = str(day_number)
-            if day_number >= current_day or day_number in recycled_days:
-                continue
-            usage = penalty_usage.get("by_day", {}).get(day_key, {})
-            penalty_text = usage.get("penalty")
-            if penalty_text and not usage.get("completed_at"):
-                usage_counts = penalty_usage.setdefault("by_penalty", {})
-                usage_counts[penalty_text] = max(0, usage_counts.get(penalty_text, 0) - 1)
-                if penalty_text not in carried_penalties:
-                    carried_penalties.append(penalty_text)
-                recycled_days.add(day_number)
-                carried_changed = True
-    if carried_changed:
+        current_day = (now - target_datetime).days + 1
+        carried_penalties = vault.setdefault("carried_weekly_penalties", [])
+        recycled_days = set(vault.setdefault("recycled_scheduled_penalty_days", []))
+        for scheduled_days in schedules.values():
+            for day_number in scheduled_days:
+                day_key = str(day_number)
+                if day_number >= current_day or day_number in recycled_days:
+                    continue
+                usage = penalty_usage.get("by_day", {}).get(day_key, {})
+                obligations = normalize_penalty_obligations(
+                    usage,
+                    day_number,
+                    get_all_scheduled_days(data)
+                )
+                scheduled_obligation = next(
+                    (item for item in obligations if item.get("type") == "scheduled"),
+                    None
+                )
+                penalty_text = (
+                    scheduled_obligation.get("penalty")
+                    if scheduled_obligation
+                    else None
+                )
+                if penalty_text and not scheduled_obligation.get("completed_at"):
+                    usage_counts = penalty_usage.setdefault("by_penalty", {})
+                    usage_counts[penalty_text] = max(0, usage_counts.get(penalty_text, 0) - 1)
+                    if penalty_text not in carried_penalties:
+                        carried_penalties.append(penalty_text)
+                    recycled_days.add(day_number)
         vault["carried_weekly_penalties"] = carried_penalties
         vault["recycled_scheduled_penalty_days"] = sorted(recycled_days)
-        save_data(data)
 
-    if week_key not in schedules:
-        week_end = week_start + timedelta(days=6)
-        available_days = [
-            day_number
-            for day_number in range(1, 366)
-            if week_start.date() <= (target_datetime + timedelta(days=day_number - 1)).date() <= week_end.date()
-        ]
-        if available_days:
-            import random
-            desired_count = min(len(available_days), random.randint(2, 3))
-            schedules[week_key] = sorted(random.sample(available_days, desired_count))
-            save_data(data)
+        if week_key not in schedules:
+            week_end = week_start + timedelta(days=6)
+            available_days = [
+                day_number
+                for day_number in range(1, 366)
+                if week_start.date() <= (
+                    target_datetime + timedelta(days=day_number - 1)
+                ).date() <= week_end.date()
+            ]
+            if available_days:
+                import random
+                desired_count = min(len(available_days), random.randint(3, 4))
+                schedules[week_key] = sorted(random.sample(available_days, desired_count))
+        return data
 
-    return schedules.get(week_key, [])
+    data = update_data(update)
+    if paused:
+        return []
+    week_start = (now - timedelta(days=now.weekday())).replace(
+        hour=0,
+        minute=0,
+        second=0,
+        microsecond=0
+    )
+    week_key = week_start.strftime("%Y-%m-%d")
+    return data.get("vault", {}).get("weekly_penalty_schedules", {}).get(week_key, [])
 
 
 def choose_penalty(penalties, penalty_usage, preferred=None):
@@ -198,6 +233,94 @@ def choose_penalty(penalties, penalty_usage, preferred=None):
         if by_penalty.get(penalty, 0) == min(by_penalty.get(item, 0) for item in unique_penalties)
     ]
     return random.choice(candidates)
+
+
+def normalize_penalty_obligations(usage, day_number, all_scheduled_days):
+    """Converts legacy one-per-day records to typed obligations."""
+    if not isinstance(usage, dict):
+        return []
+    obligations = usage.get("penalties")
+    if isinstance(obligations, list):
+        return [item for item in obligations if isinstance(item, dict)]
+    legacy_penalty = usage.get("penalty")
+    if not legacy_penalty:
+        return []
+    legacy_type = (
+        "scheduled"
+        if day_number in all_scheduled_days
+        else "missed_day"
+    )
+    return [{
+        "type": legacy_type,
+        "penalty": legacy_penalty,
+        "timestamp": usage.get("timestamp"),
+        "completed_at": usage.get("completed_at")
+    }]
+
+
+def get_all_scheduled_days(data):
+    schedules = data.get("vault", {}).get("weekly_penalty_schedules", {})
+    return {
+        day_number
+        for scheduled_days in schedules.values()
+        for day_number in scheduled_days
+    }
+
+
+def ensure_day_penalty_obligations(day_number, required_types, current_day, weekly_penalty_days, carried_penalties):
+    """Adds every missing typed obligation for a vault day."""
+    data = load_data()
+    vault = data.setdefault("vault", {})
+    usage = vault.setdefault("penalty_usage", {"by_day": {}, "by_penalty": {}})
+    day_key = str(day_number)
+    existing_usage = usage.get("by_day", {}).get(day_key, {})
+    all_scheduled_days = get_all_scheduled_days(data)
+    obligations = normalize_penalty_obligations(existing_usage, day_number, all_scheduled_days)
+    existing_types = {item.get("type") for item in obligations}
+    existing_texts = {item.get("penalty") for item in obligations}
+    penalties = load_json(PENALTIES_FILE, ["You owe me a hug."])
+
+    for penalty_type in required_types:
+        if penalty_type in existing_types:
+            continue
+        preferred = carried_penalties if penalty_type == "scheduled" else []
+        available = [item for item in penalties if item not in existing_texts]
+        selected = choose_penalty(
+            available or penalties,
+            usage,
+            preferred=preferred
+        )
+        if selected is None:
+            return None
+        legacy_type = (
+            "scheduled"
+            if day_number in all_scheduled_days
+            else "missed_day"
+        )
+        record_penalty_usage(
+            day_number,
+            selected,
+            penalty_type=penalty_type,
+            legacy_type=legacy_type
+        )
+        existing_texts.add(selected)
+        existing_types.add(penalty_type)
+        if penalty_type == "scheduled" and selected in carried_penalties:
+            def remove_carried(data):
+                carryover_vault = data.get("vault", {})
+                remaining = carryover_vault.get("carried_weekly_penalties", [])
+                if selected in remaining:
+                    remaining.remove(selected)
+                    carryover_vault["carried_weekly_penalties"] = remaining
+                return data
+            update_data(remove_carried)
+
+    refreshed = load_data().get("vault", {}).get("penalty_usage", {}).get("by_day", {}).get(day_key, {})
+    return normalize_penalty_obligations(
+        refreshed,
+        day_number,
+        all_scheduled_days
+    )
 
 
 def get_vault_unlock_state():
@@ -328,6 +451,22 @@ def vault():
     else:
         days_passed = (now - target_datetime).days
         current_day = days_passed + 1
+        week_start = (now - timedelta(days=now.weekday())).replace(
+            hour=0,
+            minute=0,
+            second=0,
+            microsecond=0
+        )
+        week_end = week_start + timedelta(days=6)
+        scheduled_week_days = [
+            {
+                "day": day_number,
+                "date_label": (
+                    target_datetime + timedelta(days=day_number - 1)
+                ).strftime("%A, %B %d, %Y")
+            }
+            for day_number in weekly_penalty_days
+        ]
         return render_template(
             "vault.html",
             is_countdown=False,
@@ -336,7 +475,11 @@ def vault():
             current_day=current_day,
             opened_days=vault_data.get("opened_days", []),
             released_days=vault_data.get("released_days", []),
-            weekly_penalty_days=weekly_penalty_days
+            weekly_penalty_days=weekly_penalty_days,
+            scheduled_week_label=(
+                f"{week_start.strftime('%B %d')} – {week_end.strftime('%B %d, %Y')}"
+            ),
+            scheduled_week_days=scheduled_week_days
         )
 
 @app.route('/api/open_note', methods=['POST'])
@@ -374,46 +517,40 @@ def open_note():
         and day_number not in opened_days
         and day_number not in released_days
     ):
-        penalties = load_json(PENALTIES_FILE, ["You owe me a hug."])
-        existing_usage = vault_data.get("penalty_usage", {}).get("by_day", {}).get(str(day_number))
-        if existing_usage:
-            penalty_text = existing_usage["penalty"]
-        else:
-            carried_penalties = (
-                vault_data.get("carried_weekly_penalties", [])
-                if day_number in weekly_penalty_days
-                else []
-            )
-            penalty_text = choose_penalty(
-                penalties,
-                vault_data.get("penalty_usage", {}),
-                preferred=carried_penalties
-            )
-            if penalty_text is None:
-                return {"status": "error", "message": "No penalties have been configured."}, 400
-            penalty_text = record_penalty_usage(day_number, penalty_text)
-            if day_number in weekly_penalty_days and penalty_text in carried_penalties:
-                carryover_data = load_data()
-                carryover_vault = carryover_data.get("vault", {})
-                remaining = carryover_vault.get("carried_weekly_penalties", [])
-                if penalty_text in remaining:
-                    remaining.remove(penalty_text)
-                    carryover_vault["carried_weekly_penalties"] = remaining
-                    save_data(carryover_data)
-            existing_usage = {"penalty": penalty_text}
+        required_types = []
+        if day_number < current_day:
+            required_types.append("missed_day")
+        if day_number in weekly_penalty_days:
+            required_types.append("scheduled")
+        carried_penalties = (
+            vault_data.get("carried_weekly_penalties", [])
+            if day_number in weekly_penalty_days
+            else []
+        )
+        obligations = ensure_day_penalty_obligations(
+            day_number,
+            required_types,
+            current_day,
+            weekly_penalty_days,
+            carried_penalties
+        )
+        if obligations is None:
+            return {"status": "error", "message": "No penalties have been configured."}, 400
         return {
             "status": "penalty",
-            "penalty_text": penalty_text,
-            "penalty_completed": bool(existing_usage.get("completed_at")),
-            "penalty_type": (
-                "scheduled"
-                if day_number in weekly_penalty_days
-                else "missed_day"
-            )
+            "penalties": [
+                {
+                    "type": item.get("type"),
+                    "penalty": item.get("penalty"),
+                    "completed": bool(item.get("completed_at"))
+                }
+                for item in obligations
+                if item.get("type") in required_types
+            ]
         }
     else:
         open_vault_day(day_number) 
-        note_content = VAULT_NOTES.get(str(day_number), "I love you. 💜")
+        note_content = get_vault_note(day_number)
         
         if day_number not in opened_days:
             send_notification_email(
@@ -443,23 +580,68 @@ def pay_penalty():
 
     vault_data = get_progress().get("vault", {})
     opened_days = vault_data.get("opened_days", [])
-    if day_number > (now - target_datetime).days + 1 or day_number in opened_days:
+    released_days = vault_data.get("released_days", [])
+    if (
+        day_number > (now - target_datetime).days + 1
+        or day_number in opened_days
+        or day_number in released_days
+    ):
         return {"status": "error", "message": "This day is not awaiting a penalty release."}, 400
 
     usage = vault_data.get("penalty_usage", {}).get("by_day", {}).get(str(day_number))
-    if not usage or data.get("penalty") != usage.get("penalty"):
+    penalty_type = data.get("penalty_type")
+    penalty_text = data.get("penalty")
+    all_scheduled_days = get_all_scheduled_days(load_data())
+    obligations = normalize_penalty_obligations(usage, day_number, all_scheduled_days)
+    obligation = next(
+        (
+            item
+            for item in obligations
+            if item.get("type") == penalty_type
+            and item.get("penalty") == penalty_text
+        ),
+        None
+    )
+    if not obligation:
         return {"status": "error", "message": "The assigned penalty could not be verified."}, 400
 
-    if not mark_penalty_completed(day_number):
+    if not mark_penalty_completed(day_number, penalty_type, penalty_text):
         return {"status": "error", "message": "The assigned penalty could not be recorded."}, 400
 
+    refreshed_usage = (
+        load_data()
+        .get("vault", {})
+        .get("penalty_usage", {})
+        .get("by_day", {})
+        .get(str(day_number), {})
+    )
+    refreshed_obligations = normalize_penalty_obligations(
+        refreshed_usage,
+        day_number,
+        all_scheduled_days
+    )
+    required_types = []
+    if day_number < (now - target_datetime).days + 1:
+        required_types.append("missed_day")
+    if day_number in ensure_weekly_penalty_schedule(target_datetime, now):
+        required_types.append("scheduled")
+    remaining = [
+        item
+        for item in refreshed_obligations
+        if item.get("type") in required_types
+        and not item.get("completed_at")
+    ]
     send_notification_email(
         "Penalty Completed — Awaiting Release",
-        f"She reported completing the penalty for Day {day_number}. The day is waiting for your release."
+        f"She reported completing the {penalty_type} penalty for Day {day_number}. The day is waiting for your release."
     )
     return {
         "status": "pending_approval",
-        "message": f"Day {day_number} is still locked until Arvi releases it."
+        "message": (
+            f"Day {day_number} is still locked until Arvi releases it."
+            if not remaining
+            else "This penalty is confirmed. The other required penalty still needs completion."
+        )
     }
 
 # --- ADMIN DASHBOARD ---
@@ -480,22 +662,38 @@ def admin_dashboard(token):
     penalty_usage = vault_data.get("penalty_usage", {"by_day": {}, "by_penalty": {}})
     current_day = (now - target_datetime).days + 1 if vault_is_unlocked else 0
     penalty_waiting_days = set(range(1, min(current_day, 366))) | set(weekly_penalty_days)
-    missed_vault_days = [
-        {
-            "day": day,
-            "penalty": penalty_usage.get("by_day", {}).get(str(day), {}).get("penalty"),
-            "penalty_completed": bool(
-                penalty_usage.get("by_day", {}).get(str(day), {}).get("completed_at")
-            )
-        }
-        for day in sorted(penalty_waiting_days)
+    missed_vault_days = []
+    for day in sorted(penalty_waiting_days):
         if (
-            day not in vault_data.get("opened_days", [])
-            and day not in vault_data.get("released_days", [])
-            and day <= current_day
-            and (day < current_day or day in weekly_penalty_days)
-        )
-    ]
+            day in vault_data.get("opened_days", [])
+            or day in vault_data.get("released_days", [])
+            or day > current_day
+            or not (day < current_day or day in weekly_penalty_days)
+        ):
+            continue
+        usage = penalty_usage.get("by_day", {}).get(str(day), {})
+        all_scheduled_days = get_all_scheduled_days(load_data())
+        obligations = normalize_penalty_obligations(usage, day, all_scheduled_days)
+        required_types = []
+        if day < current_day:
+            required_types.append("missed_day")
+        if day in weekly_penalty_days:
+            required_types.append("scheduled")
+        completed_types = {
+            item.get("type")
+            for item in obligations
+            if item.get("completed_at")
+        }
+        missed_vault_days.append({
+            "day": day,
+            "penalties": [
+                item
+                for item in obligations
+                if item.get("type") in required_types
+            ],
+            "penalties_completed": set(required_types).issubset(completed_types),
+            "completed_types": completed_types
+        })
     
     # Pass vault_notes instead of notes
     return render_template(
@@ -516,23 +714,33 @@ def admin_reset_api(token):
     if token != "262921":
         return {"status": "error"}, 403
         
-    reset_type = request.json.get("type")
-    data = get_progress()
-    
+    req = request.get_json(silent=True) or {}
+    reset_type = req.get("type")
     if reset_type == "master":
         reset_progress()
         send_notification_email("Admin Action 🚨", "Master Reset triggered. All data wiped.")
     elif reset_type == "proposal":
-        if "started" in data: del data["started"]
-        if data.get("last_page", {}).get("value") not in ["vault", "dashboard"]:
-            data["last_page"] = {"value": "dashboard", "timestamp": datetime.now().isoformat()}
-        save_json("user_progress.json", data)
+        def update(data):
+            if "started" in data:
+                del data["started"]
+            if data.get("last_page", {}).get("value") not in ["vault", "dashboard"]:
+                data["last_page"] = {
+                    "value": "dashboard",
+                    "timestamp": datetime.now().isoformat()
+                }
+            return data
+        update_data(update)
         send_notification_email("Admin Action 🚨", "Proposal progress reset.")
     elif reset_type == "vault":
-        if "vault" in data: del data["vault"]
-        save_json("user_progress.json", data)
+        def update(data):
+            if "vault" in data:
+                del data["vault"]
+            return data
+        update_data(update)
         send_notification_email("Admin Action 🚨", "Vault progress reset.")
-        
+    else:
+        return {"status": "error", "message": "Unknown reset type."}, 400
+
     return {"status": "success"}
 
 @app.route('/admin/<token>/api/update', methods=['POST'])
@@ -565,10 +773,11 @@ def admin_update_api(token):
         paused = req.get("paused")
         if not isinstance(paused, bool):
             return {"status": "error", "message": "Choose whether weekly penalties are paused."}, 400
-        data = load_data()
-        vault = data.setdefault("vault", {})
-        vault["weekly_schedule_paused"] = paused
-        save_data(data)
+        def update(data):
+            vault = data.setdefault("vault", {})
+            vault["weekly_schedule_paused"] = paused
+            return data
+        update_data(update)
     elif update_type == "penalties":
         save_json(PENALTIES_FILE, req.get("data", []))
     elif update_type == "note":
@@ -604,8 +813,21 @@ def admin_update_api(token):
             return {"status": "error", "message": "Only available days can be released."}, 400
 
         usage = vault_data.get("penalty_usage", {}).get("by_day", {}).get(str(day_number))
-        if not usage or not usage.get("completed_at"):
-            return {"status": "error", "message": "The penalty must be completed before release."}, 400
+        weekly_penalty_days = ensure_weekly_penalty_schedule(target_datetime, now)
+        required_types = []
+        if day_number < current_day:
+            required_types.append("missed_day")
+        if day_number in weekly_penalty_days:
+            required_types.append("scheduled")
+        all_scheduled_days = get_all_scheduled_days(load_data())
+        obligations = normalize_penalty_obligations(usage, day_number, all_scheduled_days)
+        completed_types = {
+            item.get("type")
+            for item in obligations
+            if item.get("completed_at")
+        }
+        if not required_types or not set(required_types).issubset(completed_types):
+            return {"status": "error", "message": "All required penalties must be completed before release."}, 400
 
         release_vault_day(day_number)
         send_notification_email(

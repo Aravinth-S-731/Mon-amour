@@ -27,6 +27,7 @@
         <div id="code-popup-overlay" class="popup-overlay{% if not error and not login_success %} hidden{% endif %}">
             <div class="popup-box login-popup{% if login_success %} is-success{% endif %}">
                 <form id="login-form" method="POST" action="{{ url_for('verify_code') }}"{% if login_success %} class="hidden"{% endif %}>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" id="login-method" name="login_method" value="{{ login_method|default('pin') }}">
                     <div id="pin-login-container" class="login-mode-container{% if login_method|default('pin') != 'pin' %} hidden{% endif %}">
                         <p>Only you hold the key 🗝️,<br>Please enter your six-digit PIN</p>

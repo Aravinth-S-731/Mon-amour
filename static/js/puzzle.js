@@ -118,7 +118,11 @@ document.addEventListener("DOMContentLoaded", () => {
         completionNotified = true;
 
         // Notify server only once
-        fetch("/puzzle_complete", { method: "POST" });
+        const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+        fetch("/puzzle_complete", {
+            method: "POST",
+            headers: { "X-CSRFToken": csrfToken }
+        });
 
         const popup = document.createElement("div");
         popup.className = "popup";

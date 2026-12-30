@@ -37,6 +37,7 @@
             <div class="form-card">
                 <h2>So... who do you *think* I am? 💭</h2>
                 <form action="{{ url_for('name_guess') }}" method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     {% set attempts = session.get("name_guess_attempts", 0) %}
 
                     {% if attempts == 0 %}

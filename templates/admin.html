@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>Creator Dashboard | Mon-amour</title>
     <style>
         :root {
@@ -286,12 +287,26 @@
                     {% for missed_day in missed_vault_days %}
                     <tr>
                         <td>Day {{ missed_day.day }}</td>
-                        <td>{{ missed_day.penalty or "Not viewed yet" }}</td>
-                        <td>{{ "Penalty confirmed" if missed_day.penalty_completed else "Waiting for penalty" }}</td>
+                        <td>
+                            {% for obligation in missed_day.penalties %}
+                                <div>
+                                    <strong>{{ obligation.type }}</strong>: {{ obligation.penalty }}
+                                    —
+                                    {% if obligation.type in missed_day.completed_types %}
+                                        Confirmed
+                                    {% else %}
+                                        Waiting
+                                    {% endif %}
+                                </div>
+                            {% else %}
+                                Not viewed yet
+                            {% endfor %}
+                        </td>
+                        <td>{{ "All required penalties confirmed" if missed_day.penalties_completed else "Waiting for all required penalties" }}</td>
                         <td>
                             <button
                                 onclick="releaseVaultDay({{ missed_day.day }})"
-                                {% if not missed_day.penalty_completed %}disabled{% endif %}
+                                {% if not missed_day.penalties_completed %}disabled{% endif %}
                             >Release</button>
                         </td>
                     </tr>
@@ -347,7 +362,15 @@
                     {% for day, usage in penalty_usage.get('by_day', {}).items() %}
                     <tr>
                         <td>Day {{ day }}</td>
-                        <td>{{ usage.penalty }}</td>
+                        <td>
+                            {% if usage.penalties %}
+                                {% for obligation in usage.penalties %}
+                                    <div>{{ obligation.type }}: {{ obligation.penalty }}</div>
+                                {% endfor %}
+                            {% else %}
+                                {{ usage.penalty }}
+                            {% endif %}
+                        </td>
                     </tr>
                     {% else %}
                     <tr>
@@ -523,7 +546,10 @@
         try {
             const response = await fetch(`/admin/${token}/api/${endpoint}`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content
+                },
                 body: JSON.stringify(payload)
             });
             const result = await response.json();
