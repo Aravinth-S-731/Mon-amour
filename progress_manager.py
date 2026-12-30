@@ -6,7 +6,6 @@ from datetime import datetime
 
 PROGRESS_FILE = os.path.join(os.path.dirname(__file__), "user_progress.json")
 LOCK_FILE = PROGRESS_FILE + ".lock"
-DEFAULT_VAULT_UNLOCK_AT = "2026-12-07T00:00"
 
 def _load_data_unlocked():
     if not os.path.exists(PROGRESS_FILE):
@@ -101,33 +100,6 @@ def reset_progress():
     ):
         if os.path.exists(PROGRESS_FILE):
             os.remove(PROGRESS_FILE)
-
-
-def get_vault_unlock_settings():
-    settings = load_data().get("vault_unlock_settings", {})
-    if not isinstance(settings, dict):
-        settings = {}
-
-    return {
-        "unlocked": settings.get("unlocked", False),
-        "unlock_at": settings.get("unlock_at", DEFAULT_VAULT_UNLOCK_AT),
-        "unlocked_at": settings.get("unlocked_at", DEFAULT_VAULT_UNLOCK_AT)
-    }
-
-
-def save_vault_unlock_settings(unlocked, unlock_at):
-    settings = {}
-    def update(data):
-        nonlocal settings
-        settings = {
-            "unlocked": unlocked,
-            "unlock_at": unlock_at,
-            "unlocked_at": datetime.now().isoformat(timespec="minutes") if unlocked else unlock_at
-        }
-        data["vault_unlock_settings"] = settings
-        return data
-    update_data(update)
-    return settings
 
 
 # ---------------------------

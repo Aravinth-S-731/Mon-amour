@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>Admin Control Room | Mon-amour</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">
+</head>
+<body>
+<div class="admin-shell">
+    <aside class="desktop-sidebar">
+        <div class="sidebar-brand"><span>M</span> Mon-amour</div>
+        <div class="nav-section">Overview</div>
+        <button class="nav-item active" data-section="dashboard">⌂ Dashboard</button>
+        <div class="nav-section">Vault</div>
+        <button class="nav-item" data-section="approvals">✓ Penalty approvals</button>
+        <button class="nav-item" data-section="notes">✎ Notes editor</button>
+        <div class="nav-section">Content</div>
+        <button class="nav-item" data-section="penalties">⚑ Penalties</button>
+        <button class="nav-item" data-section="schedule">▦ Weekly schedule</button>
+        <button class="nav-item" data-section="usage">▥ Usage tracker</button>
+        <div class="nav-section">System</div>
+        <button class="nav-item" data-section="journey">↻ Journey progress</button>
+        <button class="nav-item" data-section="resets">⚠ Resets</button>
+        <a class="nav-item logout" href="{{ url_for('admin_logout') }}">↪ Logout</a>
+    </aside>
+
+    <main class="admin-main">
+        <header class="topbar">
+            <div>
+                <h1 id="page-title">Good evening, Arvi</h1>
+                <p id="page-subtitle">Everything is grouped here so you can act quickly.</p>
+            </div>
+            <div class="status-pill"><span></span>Vault unlocked</div>
+        </header>
+
+        <section class="admin-section active" data-section-view="dashboard">
+            <div class="stats">
+                <div class="stat"><span>Current vault day</span><strong>Day {{ current_day }}</strong></div>
+                <div class="stat"><span>Notes opened</span><strong>{{ progress.get('vault', {}).get('opened_days', [])|length }} / 365</strong></div>
+                <div class="stat"><span>Waiting approvals</span><strong>{{ missed_vault_days|length }}</strong></div>
+                <div class="stat"><span>Scheduled this week</span><strong>{{ weekly_penalty_days|length }} days</strong></div>
+            </div>
+            <div class="quick-grid">
+                <div class="panel">
+                    <div class="panel-header"><h2>Penalty approvals</h2><span class="badge">{{ missed_vault_days|length }} waiting</span></div>
+                    {% for missed_day in missed_vault_days[:4] %}
+                    <div class="approval-row">
+                        <div class="day-circle">{{ missed_day.day }}</div>
+                        <div><strong>{{ "Missed + scheduled" if missed_day.penalties|length > 1 else "Penalty waiting" }}</strong><span>{{ "All required penalties confirmed" if missed_day.penalties_completed else "Waiting for completion" }}</span></div>
+                        <button class="mini-button" onclick="releaseVaultDay({{ missed_day.day }})" {% if not missed_day.penalties_completed %}disabled{% endif %}>Release</button>
+                    </div>
+                    {% else %}
+                    <p>No penalty approvals are waiting.</p>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="group-grid">
+                <button class="group-card" data-section="notes"><strong>Notes editor</strong><span>Edit all 365 notes.</span></button>
+                <button class="group-card" data-section="penalties"><strong>Penalty library</strong><span>Manage penalty text.</span></button>
+                <button class="group-card" data-section="schedule"><strong>Weekly schedule</strong><span>View and pause schedule.</span></button>
+                <button class="group-card" data-section="usage"><strong>Usage tracker</strong><span>Review assignment counts.</span></button>
+                <button class="group-card" data-section="journey"><strong>Journey progress</strong><span>Review proposal position.</span></button>
+                <button class="group-card danger" data-section="resets"><strong>Danger zone</strong><span>Reset vault or all progress.</span></button>
+            </div>
+        </section>
+
+        <section class="admin-section" data-section-view="approvals">
+            <div class="panel wide">
+                <h2>Penalty approvals</h2>
+                <div class="table-scroll">
+                    <table>
+                        <thead><tr><th>Day</th><th>Obligations</th><th>Status</th><th>Action</th></tr></thead>
+                        <tbody>
+                        {% for missed_day in missed_vault_days %}
+                        <tr><td>Day {{ missed_day.day }}</td><td>{% for obligation in missed_day.penalties %}<div>{{ obligation.type }}: {{ obligation.penalty }} — {{ "Confirmed" if obligation.type in missed_day.completed_types else "Waiting" }}</div>{% endfor %}</td><td>{{ "All confirmed" if missed_day.penalties_completed else "Waiting" }}</td><td><button class="mini-button" onclick="releaseVaultDay({{ missed_day.day }})" {% if not missed_day.penalties_completed %}disabled{% endif %}>Release</button></td></tr>
+                        {% else %}<tr><td colspan="4">No approvals waiting.</td></tr>{% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <section class="admin-section" data-section-view="notes">
+            <div class="panel wide">
+                <h2>Vault notes editor</h2>
+                <input id="note-search" class="search" placeholder="Search day or note text">
+                <div class="filter-row"><button class="filter active" data-note-status="unopened">Unopened</button><button class="filter" data-note-status="opened">Opened</button></div>
+                <div id="notes-list" class="notes-list"></div>
+                <button class="primary" onclick="saveVaultNotes()">Save all notes</button>
+            </div>
+        </section>
+
+        <section class="admin-section" data-section-view="penalties">
+            <div class="panel wide">
+                <h2>Penalty library</h2>
+                <textarea id="penalties-input">{{ penalties|tojson(indent=2) }}</textarea>
+                <button class="primary small" onclick="savePenalties()">Save penalties</button>
+                <h3>Weekly scheduled penalties</h3>
+                <p>Status: <strong>{{ "Paused" if weekly_schedule_paused else "Running" }}</strong></p>
+                <button class="mini-button" onclick="setWeeklySchedulePaused({{ 'true' if not weekly_schedule_paused else 'false' }})">{{ "Pause" if not weekly_schedule_paused else "Resume" }}</button>
+            </div>
+        </section>
+
+        <section class="admin-section" data-section-view="schedule">
+            <div class="panel wide">
+                <h2>Weekly schedule</h2>
+                <p>{{ scheduled_week_label }}</p>
+                {% for scheduled_day in scheduled_week_days %}<div><strong>Day {{ scheduled_day.day }}</strong> — {{ scheduled_day.date_label }}</div>{% else %}<p>No scheduled penalties this week.</p>{% endfor %}
+                <p>Future weeks appear when that week begins.</p>
+            </div>
+        </section>
+
+        <section class="admin-section" data-section-view="usage">
+            <div class="panel wide">
+                <h2>Penalty usage tracker</h2>
+                <h3>By penalty</h3>
+                {% for text,count in penalty_usage.get('by_penalty', {}).items() %}<div>{{ text }} — <strong>{{ count }}</strong></div>{% else %}<p>No usage yet.</p>{% endfor %}
+                <h3>By vault day</h3>
+                {% for day,usage in penalty_usage.get('by_day', {}).items() %}<div>Day {{ day }} — {% if usage.penalties %}{% for obligation in usage.penalties %}{{ obligation.type }}: {{ obligation.penalty }}; {% endfor %}{% else %}{{ usage.penalty }}{% endif %}</div>{% endfor %}
+            </div>
+        </section>
+
+        <section class="admin-section" data-section-view="journey">
+            <div class="panel wide">
+                <h2>Journey progress</h2>
+                <p>Current page: <strong>{{ progress.get('last_page', {}).get('value', 'None') if progress.get('last_page') is mapping else progress.get('last_page', 'None') }}</strong></p>
+                <button class="mini-button" onclick="triggerReset('proposal')">Reset proposal progress</button>
+            </div>
+        </section>
+
+        <section class="admin-section" data-section-view="resets">
+            <div class="panel wide danger-panel">
+                <h2>Danger zone</h2>
+                <button class="danger" onclick="triggerReset('vault')">Reset vault progress</button>
+                <button class="danger" onclick="triggerReset('master')">Master reset</button>
+            </div>
+        </section>
+    </main>
+
+    <nav class="mobile-bottom-nav">
+        <button class="mobile-nav-button active" data-mobile-nav="dashboard"><span>⌂</span>Dashboard</button>
+        <button class="mobile-nav-button" data-mobile-nav="approvals"><span>✓</span>Approvals</button>
+        <button class="mobile-nav-button" data-mobile-nav="notes"><span>✎</span>Notes</button>
+        <button class="mobile-nav-button" data-mobile-nav="more"><span>•••</span>More</button>
+    </nav>
+    <div class="mobile-more" id="mobile-more">
+        <div class="panel"><h2>More tools</h2><button data-section="penalties">Penalty library</button><button data-section="schedule">Weekly schedule</button><button data-section="usage">Usage tracker</button><button data-section="journey">Journey progress</button><button data-section="resets">Danger zone</button><a href="{{ url_for('admin_logout') }}">Logout</a></div>
+    </div>
+</div>
+<script>
+const vaultNotes = {{ vault_notes|default('{}')|tojson|safe }};
+const openedDays = {{ progress.get('vault', {}).get('opened_days', [])|tojson|safe }};
+</script>
+<script src="{{ url_for('static', filename='js/admin_dashboard.js') }}"></script>
+</body>
+</html>

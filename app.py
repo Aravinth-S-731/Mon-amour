@@ -3,9 +3,9 @@ from flask_wtf.csrf import CSRFProtect
 from datetime import datetime, timedelta
 from contextlib import closing
 from utils import send_notification_email
-from progress_manager import get_progress, set_progress, reset_progress, init_vault, open_vault_day, release_vault_day, record_penalty_usage, mark_penalty_completed, get_vault_unlock_settings, save_vault_unlock_settings, load_data, save_data, update_data
+from progress_manager import get_progress, set_progress, reset_progress, init_vault, open_vault_day, release_vault_day, record_penalty_usage, mark_penalty_completed, load_data, save_data, update_data
 from werkzeug.utils import secure_filename
-import hmac, re, os, json, sqlite3, time
+import hmac, re, os, json, sqlite3, time, hashlib, secrets
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "dev-secret-please-change")
@@ -15,6 +15,7 @@ if LOGIN_PIN and not re.fullmatch(r"[0-9]{6}", LOGIN_PIN):
     raise RuntimeError("LOGIN_PIN must contain exactly 6 digits.")
 
 AUTH_ATTEMPTS_DB = os.path.join(app.instance_path, "login_attempts.sqlite3")
+ADMIN_PIN_FILE = os.path.join(app.instance_path, "admin_pin.json")
 MAX_LOGIN_ATTEMPTS = 5
 LOGIN_ATTEMPT_WINDOW_SECONDS = 15 * 60
 os.makedirs(app.instance_path, exist_ok=True)
@@ -99,7 +100,79 @@ def clear_login_attempts(client_id):
 
 init_login_attempt_store()
 
+
+def get_admin_pin_hash():
+    if os.path.exists(ADMIN_PIN_FILE):
+        try:
+            with open(ADMIN_PIN_FILE, "r", encoding="utf-8") as f:
+                stored = json.load(f)
+            if isinstance(stored, dict) and stored.get("pin_hash"):
+                return stored["pin_hash"]
+        except (OSError, json.JSONDecodeError):
+            pass
+    configured_pin = os.getenv("ADMIN_PIN", "").strip()
+    if configured_pin and re.fullmatch(r"[0-9]{6}", configured_pin):
+        return hashlib.sha256(configured_pin.encode()).hexdigest()
+    return hashlib.sha256(b"262921").hexdigest()
+
+
+def save_admin_pin(pin):
+    os.makedirs(app.instance_path, exist_ok=True)
+    pin_hash = hashlib.sha256(pin.encode()).hexdigest()
+    with open(ADMIN_PIN_FILE, "w", encoding="utf-8") as f:
+        json.dump({"pin_hash": pin_hash}, f)
+    return pin_hash
+
+
+def create_admin_reset_code():
+    code = f"{secrets.randbelow(1000000):06d}"
+    code_hash = hashlib.sha256(code.encode()).hexdigest()
+    expires_at = time.time() + 10 * 60
+    with closing(sqlite3.connect(AUTH_ATTEMPTS_DB, timeout=5)) as connection:
+        with connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS admin_reset_codes (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    code_hash TEXT NOT NULL,
+                    expires_at REAL NOT NULL,
+                    used INTEGER NOT NULL DEFAULT 0
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO admin_reset_codes (id, code_hash, expires_at, used)
+                VALUES (1, ?, ?, 0)
+                ON CONFLICT(id) DO UPDATE SET
+                    code_hash = excluded.code_hash,
+                    expires_at = excluded.expires_at,
+                    used = 0
+                """,
+                (code_hash, expires_at)
+            )
+    return code
+
+
+def consume_admin_reset_code(code):
+    code_hash = hashlib.sha256(code.encode()).hexdigest()
+    now = time.time()
+    with closing(sqlite3.connect(AUTH_ATTEMPTS_DB, timeout=5)) as connection:
+        with connection:
+            row = connection.execute(
+                "SELECT code_hash, expires_at, used FROM admin_reset_codes WHERE id = 1"
+            ).fetchone()
+            if not row or row[2] or row[1] <= now:
+                return False
+            if not hmac.compare_digest(row[0], code_hash):
+                return False
+            connection.execute(
+                "UPDATE admin_reset_codes SET used = 1 WHERE id = 1"
+            )
+            return True
+
 JOURNEY_ORDER = ["puzzle", "gallery", "name_guess", "poem", "timeline", "video"]
+VAULT_UNLOCK_AT = datetime(2026, 12, 7, 0, 0)
 
 # ⏳ Set session timeout to 60 minutes
 app.permanent_session_lifetime = timedelta(minutes=60)
@@ -324,13 +397,7 @@ def ensure_day_penalty_obligations(day_number, required_types, current_day, week
 
 
 def get_vault_unlock_state():
-    settings = get_vault_unlock_settings()
-    manually_unlocked = settings["unlocked"]
-    target_datetime = datetime.strptime(
-        settings["unlocked_at"] if manually_unlocked else settings["unlock_at"],
-        "%Y-%m-%dT%H:%M"
-    )
-    return settings, manually_unlocked, target_datetime, datetime.now()
+    return {}, True, VAULT_UNLOCK_AT, datetime.now()
 
 
 # --- CORE ROUTES ---
@@ -646,21 +713,27 @@ def pay_penalty():
 
 # --- ADMIN DASHBOARD ---
 
-@app.route('/admin/<token>')
-def admin_dashboard(token):
-    if token != "262921":  
-        return "Unauthorized 🛑", 403
-    
+@app.route('/admin')
+def admin():
+    if session.get("admin_authenticated"):
+        return redirect(url_for("admin_dashboard"))
+    return render_template("admin_login.html")
+
+
+@app.route('/admin/dashboard')
+def admin_dashboard():
+    if not session.get("admin_authenticated"):
+        return redirect(url_for("admin"))
+
     # Load your notes (keeping the variable name matching the HTML template)
     vault_notes = load_json(NOTES_FILE, {})
     penalties = load_json(PENALTIES_FILE, ["You owe me a 10-minute head massage."])
     progress = get_progress()
-    vault_unlock_settings, manually_unlocked, target_datetime, now = get_vault_unlock_state()
-    vault_is_unlocked = manually_unlocked or now >= target_datetime
+    _, _, target_datetime, now = get_vault_unlock_state()
     vault_data = progress.get("vault", {})
-    weekly_penalty_days = ensure_weekly_penalty_schedule(target_datetime, now) if vault_is_unlocked else []
+    weekly_penalty_days = ensure_weekly_penalty_schedule(target_datetime, now)
     penalty_usage = vault_data.get("penalty_usage", {"by_day": {}, "by_penalty": {}})
-    current_day = (now - target_datetime).days + 1 if vault_is_unlocked else 0
+    current_day = (now - target_datetime).days + 1
     penalty_waiting_days = set(range(1, min(current_day, 366))) | set(weekly_penalty_days)
     missed_vault_days = []
     for day in sorted(penalty_waiting_days):
@@ -696,23 +769,104 @@ def admin_dashboard(token):
         })
     
     # Pass vault_notes instead of notes
+    week_start = (now - timedelta(days=now.weekday())).replace(
+        hour=0,
+        minute=0,
+        second=0,
+        microsecond=0
+    )
+    week_end = week_start + timedelta(days=6)
+    scheduled_week_days = [
+        {
+            "day": day_number,
+            "date_label": (
+                target_datetime + timedelta(days=day_number - 1)
+            ).strftime("%A, %B %d, %Y")
+        }
+        for day_number in weekly_penalty_days
+    ]
     return render_template(
-        'admin.html',
-        token=token,
+        'admin_dashboard.html',
         vault_notes=vault_notes,
         penalties=penalties,
         progress=progress,
-        vault_unlock_settings=vault_unlock_settings,
-        vault_is_unlocked=vault_is_unlocked,
         penalty_usage=penalty_usage,
         missed_vault_days=missed_vault_days,
-        weekly_schedule_paused=vault_data.get("weekly_schedule_paused", False)
+        weekly_schedule_paused=vault_data.get("weekly_schedule_paused", False),
+        current_day=current_day,
+        weekly_penalty_days=weekly_penalty_days,
+        scheduled_week_label=(
+            f"{week_start.strftime('%B %d')} – {week_end.strftime('%B %d, %Y')}"
+        ),
+        scheduled_week_days=scheduled_week_days
     )
 
-@app.route('/admin/<token>/api/reset', methods=['POST'])
-def admin_reset_api(token):
-    if token != "262921":
-        return {"status": "error"}, 403
+
+@app.route('/admin/login', methods=['POST'])
+def admin_login():
+    req = request.get_json(silent=True) or request.form
+    entered_pin = str(req.get("pin", "")).strip()
+    client_id = f"admin:{request.remote_addr or 'unknown'}"
+    retry_after = get_login_lockout_seconds(client_id)
+    if retry_after:
+        return {"status": "error", "message": "Too many attempts. Try again later."}, 429
+    if not re.fullmatch(r"[0-9]{6}", entered_pin):
+        return {"status": "error", "message": "Enter a 6-digit PIN."}, 400
+    expected_hash = get_admin_pin_hash()
+    entered_hash = hashlib.sha256(entered_pin.encode()).hexdigest()
+    if not hmac.compare_digest(entered_hash, expected_hash):
+        retry_after = record_failed_login(client_id)
+        if retry_after:
+            return {"status": "error", "message": "Too many attempts. Try again later."}, 429
+        return {"status": "error", "message": "Incorrect PIN."}, 401
+    clear_login_attempts(client_id)
+    session.clear()
+    session.permanent = True
+    session["admin_authenticated"] = True
+    return {"status": "success", "redirect": url_for("admin_dashboard")}
+
+
+@app.route('/admin/forgot', methods=['POST'])
+def admin_forgot():
+    req = request.get_json(silent=True) or request.form
+    if str(req.get("confirm", "")).strip().lower() != "yes":
+        return {"status": "error", "message": "Confirm the reset request."}, 400
+    code = create_admin_reset_code()
+    send_notification_email(
+        "Admin PIN reset code",
+        f"Your admin PIN reset code is {code}. It expires in 10 minutes."
+    )
+    return {
+        "status": "success",
+        "message": "If the configured admin email is available, a reset code has been sent."
+    }
+
+
+@app.route('/admin/reset', methods=['POST'])
+def admin_reset():
+    req = request.get_json(silent=True) or request.form
+    code = str(req.get("code", "")).strip()
+    new_pin = str(req.get("new_pin", "")).strip()
+    if not re.fullmatch(r"[0-9]{6}", code):
+        return {"status": "error", "message": "Enter the 6-digit reset code."}, 400
+    if not re.fullmatch(r"[0-9]{6}", new_pin):
+        return {"status": "error", "message": "Enter a new 6-digit PIN."}, 400
+    if not consume_admin_reset_code(code):
+        return {"status": "error", "message": "The reset code is invalid or expired."}, 400
+    save_admin_pin(new_pin)
+    return {"status": "success", "message": "Admin PIN updated."}
+
+
+@app.route('/admin/logout')
+def admin_logout():
+    session.pop("admin_authenticated", None)
+    return redirect(url_for("admin"))
+
+
+@app.route('/admin/api/reset', methods=['POST'])
+def admin_reset_api():
+    if not session.get("admin_authenticated"):
+        return {"status": "error"}, 401
         
     req = request.get_json(silent=True) or {}
     reset_type = req.get("type")
@@ -743,33 +897,15 @@ def admin_reset_api(token):
 
     return {"status": "success"}
 
-@app.route('/admin/<token>/api/update', methods=['POST'])
-def admin_update_api(token):
-    if token != "262921":
-        return {"status": "error"}, 403
+@app.route('/admin/api/update', methods=['POST'])
+def admin_update_api():
+    if not session.get("admin_authenticated"):
+        return {"status": "error"}, 401
         
     req = request.get_json(silent=True) or {}
     update_type = req.get("type")
     
-    if update_type == "vault_unlock":
-        unlocked = req.get("unlocked")
-        if not isinstance(unlocked, bool):
-            return {"status": "error", "message": "Choose whether the vault is unlocked."}, 400
-
-        current_settings = get_vault_unlock_settings()
-        if unlocked:
-            unlock_at = current_settings["unlock_at"]
-        else:
-            unlock_at = req.get("unlock_at", "")
-            try:
-                scheduled_unlock = datetime.strptime(unlock_at, "%Y-%m-%dT%H:%M")
-            except (TypeError, ValueError):
-                return {"status": "error", "message": "Enter a valid unlock date and time."}, 400
-            if scheduled_unlock <= datetime.now():
-                return {"status": "error", "message": "The scheduled unlock must be in the future."}, 400
-
-        save_vault_unlock_settings(unlocked, unlock_at)
-    elif update_type == "weekly_schedule_paused":
+    if update_type == "weekly_schedule_paused":
         paused = req.get("paused")
         if not isinstance(paused, bool):
             return {"status": "error", "message": "Choose whether weekly penalties are paused."}, 400
