@@ -1098,8 +1098,14 @@ def admin_fix_past_release():
         return {"status": "error", "message": "Choose release now or keep locked."}, 400
     progress = get_progress()
     vault_data = progress.get("vault", {})
-    if day_number in vault_data.get("opened_days", []):
-        return {"status": "error", "message": "An opened day cannot be repaired this way."}, 400
+    if (
+        day_number in vault_data.get("opened_days", [])
+        and not release_now
+    ):
+        return {
+            "status": "error",
+            "message": "An opened day cannot be locked again."
+        }, 400
     if day_number not in vault_data.get("released_days", []):
         return {"status": "error", "message": "This day was not released."}, 400
     usage = vault_data.get("penalty_usage", {}).get("by_day", {}).get(str(day_number), {})
