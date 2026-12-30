@@ -191,6 +191,8 @@
                     {% if item.status == "waiting_admin" %}
                         <button class="mini-button" onclick="approveDeferred({{ item.day }}, '{{ item.penalty_type }}')">Approve completion</button>
                         <button class="danger" onclick="rejectDeferred({{ item.day }}, '{{ item.penalty_type }}')">Ask again</button>
+                    {% elif item.status == "waiting_for_user" %}
+                        <button class="mini-button" onclick="userToldMeDeferred({{ item.day }}, '{{ item.penalty_type }}')">User told me completed</button>
                     {% endif %}
                 </div>
                 {% else %}

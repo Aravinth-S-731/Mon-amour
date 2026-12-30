@@ -38,30 +38,6 @@
 
     </div>
 
-    {% if deferred_penalties %}
-    <section class="deferred-section">
-            <h2>Penalties to do later</h2>
-            {% for item in deferred_penalties %}
-            <div class="deferred-card">
-                <strong>Day {{ item.day }} — {{ item.penalty_type }}</strong>
-                <p>{{ item.penalty }}</p>
-                <small>Deferred: {{ item.deferred_at[:10] }} · {{ "Vault day released now" if item.release_now else "Vault day stays locked" }}</small>
-                {% if item.status == "approved" %}
-                    <p class="deferred-status">Approved by Arvi.</p>
-                {% elif item.status == "waiting_admin" %}
-                    <p class="deferred-status">Completion reported. Waiting for Arvi.</p>
-                {% elif item.status == "rejected" %}
-                    <p class="deferred-status">Arvi asked you to confirm again.</p>
-                    <button class="deferred-report" data-day="{{ item.day }}" data-type="{{ item.penalty_type }}" data-text="{{ item.penalty }}">I completed this again</button>
-                {% else %}
-                    <button class="deferred-report" data-day="{{ item.day }}" data-type="{{ item.penalty_type }}" data-text="{{ item.penalty }}">I completed this later</button>
-                {% endif %}
-            </div>
-            {% endfor %}
-    </section>
-    {% endif %}
-
-    <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
 
 </body>
 </html>

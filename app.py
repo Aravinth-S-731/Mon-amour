@@ -492,13 +492,7 @@ def verify_code():
 def dashboard():
     if not session.get("authenticated"):
         return redirect(url_for("index"))
-    deferred = get_deferred_penalties()
-    deferred_list = [
-        item
-        for item in deferred.values()
-        if isinstance(item, dict)
-    ]
-    return render_template("dashboard.html", deferred_penalties=deferred_list)
+    return render_template("dashboard.html")
 
 
 # --- THE VAULT LOGIC ---
@@ -672,6 +666,23 @@ def pay_penalty():
 
     if not mark_penalty_completed(day_number, penalty_type, penalty_text):
         return {"status": "error", "message": "The assigned penalty could not be recorded."}, 400
+
+    deferred_key = f"{day_number}:{penalty_type}"
+    deferred = get_deferred_penalties()
+    if deferred.get(deferred_key):
+        now_iso = datetime.now().isoformat()
+        def sync_deferred(progress_data):
+            record = (
+                progress_data.setdefault("vault", {})
+                .setdefault("deferred_penalties", {})
+                .get(deferred_key)
+            )
+            if record:
+                record["user_reported_completed_at"] = now_iso
+                record["status"] = "waiting_admin"
+                record["admin_decision_at"] = None
+            return progress_data
+        update_data(sync_deferred)
 
     refreshed_usage = (
         load_data()
@@ -1172,6 +1183,38 @@ def admin_reject_deferred():
         if record:
             record["status"] = "rejected"
             record["admin_decision_at"] = datetime.now().isoformat()
+        return progress_data
+    update_data(update)
+    return {"status": "success"}
+
+
+@app.route('/admin/api/deferred/user-told-me', methods=['POST'])
+def admin_user_told_me_deferred():
+    if not session.get("admin_authenticated"):
+        return {"status": "error"}, 401
+    req = request.get_json(silent=True) or {}
+    try:
+        day_number = int(req.get("day"))
+    except (TypeError, ValueError):
+        return {"status": "error", "message": "Invalid day"}, 400
+    key = f"{day_number}:{req.get('penalty_type')}"
+    deferred = get_deferred_penalties()
+    item = deferred.get(key)
+    if not item:
+        return {"status": "error", "message": "Deferred penalty not found."}, 400
+    if item.get("status") == "approved":
+        return {"status": "error", "message": "This deferred penalty is already approved."}, 400
+
+    def update(progress_data):
+        record = (
+            progress_data.setdefault("vault", {})
+            .setdefault("deferred_penalties", {})
+            .get(key)
+        )
+        if record:
+            record["user_reported_completed_at"] = datetime.now().isoformat()
+            record["status"] = "waiting_admin"
+            record["admin_decision_at"] = None
         return progress_data
     update_data(update)
     return {"status": "success"}

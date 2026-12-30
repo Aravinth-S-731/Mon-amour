@@ -100,6 +100,12 @@ function rejectDeferred(day, penaltyType) {
     apiCall('deferred/reject',{day,penalty_type:penaltyType});
 }
 
+function userToldMeDeferred(day, penaltyType) {
+    if (confirm("Did she tell you that she completed this deferred penalty?")) {
+        apiCall('deferred/user-told-me',{day,penalty_type:penaltyType});
+    }
+}
+
 function submitPastRelease() {
     const day = Number(document.getElementById('past-release-day').value);
     const penaltyType = document.getElementById('past-release-type').value;
